@@ -4,18 +4,21 @@ import QRCode from 'qrcode';
 import { prisma } from '../db.js';
 import { AuthedRequest, authRateLimiter, requireAuth } from '../middleware.js';
 import {
+  clearSessionCookie,
   generateSessionToken,
   generateTotpSecret,
   getOtpAuthUri,
   hashPassword,
   hashToken,
   logAudit,
+  setSessionCookie,
   verifyPassword,
   verifyTotpCode,
 } from '../security.js';
 
 const router = Router();
 const passwordResetTokens = new Map<string, { userId: string; expiresAt: number }>();
+const emailVerificationCodes = new Map<string, { userId: string; code: string; expiresAt: number }>();
 
 function parseDeviceName(ua = ''): string {
   if (/Mobile|Android|iPhone/i.test(ua)) return 'Mobile Browser';
@@ -74,6 +77,8 @@ export async function serializeUserMe(userId: string) {
     isVerified: user.isVerified,
     isEmailVerified: user.isEmailVerified,
     twoFactorEnabled: user.twoFactorEnabled,
+    mustChangePassword: user.mustChangePassword,
+    isDevAccount: user.isDevAccount,
     isOnline: user.isOnline,
     lastActiveAt: user.lastActiveAt,
     createdAt: user.createdAt,
@@ -114,6 +119,7 @@ router.get('/demo-accounts', async (_req: Request, res: Response) => {
     })),
     adminClaimed: adminCount > 0,
     adminPasscodeConfigured: Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0),
+    isDevelopment: process.env.NODE_ENV !== 'production',
   });
 });
 
@@ -175,6 +181,7 @@ router.post('/register', authRateLimiter, async (req: Request, res: Response) =>
     });
 
     const { rawToken } = await createSessionForUser(user.id, req);
+    setSessionCookie(req, res, rawToken);
     await logAudit(user.id, 'USER_REGISTERED', 'USER', user.id, { username: user.username }, req.ip);
     const me = await serializeUserMe(user.id);
     res.status(201).json({ token: rawToken, user: me });
@@ -207,7 +214,10 @@ router.post('/login', authRateLimiter, async (req: Request, res: Response) => {
       res.status(403).json({ error: 'This account has been suspended by a moderator.' });
       return;
     }
-
+    if (process.env.NODE_ENV === 'production' && user.isDevAccount) {
+      res.status(403).json({ error: 'Development test accounts are disabled in production.' });
+      return;
+    }
     if (user.isDeactivated) {
       await prisma.user.update({ where: { id: user.id }, data: { isDeactivated: false, deactivatedAt: null } });
     }
@@ -224,6 +234,7 @@ router.post('/login', authRateLimiter, async (req: Request, res: Response) => {
     }
 
     const { rawToken } = await createSessionForUser(user.id, req);
+    setSessionCookie(req, res, rawToken);
     await logAudit(user.id, 'USER_LOGIN', 'USER', user.id, {}, req.ip);
     const me = await serializeUserMe(user.id);
     res.json({ token: rawToken, user: me });
@@ -233,7 +244,7 @@ router.post('/login', authRateLimiter, async (req: Request, res: Response) => {
 });
 
 router.post('/quick-login', authRateLimiter, async (req: Request, res: Response) => {
-  if (process.env.ENABLE_DEMO_LOGIN === 'false') {
+  if (process.env.NODE_ENV === 'production' || process.env.ENABLE_DEMO_LOGIN === 'false') {
     res.status(403).json({ error: 'Quick demo login is disabled in this environment.' });
     return;
   }
@@ -249,6 +260,7 @@ router.post('/quick-login', authRateLimiter, async (req: Request, res: Response)
     return;
   }
   const { rawToken } = await createSessionForUser(user.id, req);
+  setSessionCookie(req, res, rawToken);
   const me = await serializeUserMe(user.id);
   res.json({ token: rawToken, user: me });
 });
@@ -281,6 +293,7 @@ router.post('/claim-admin', authRateLimiter, async (req: Request, res: Response)
         });
       }
       const { rawToken } = await createSessionForUser(adminUser.id, req);
+      setSessionCookie(req, res, rawToken);
       await logAudit(adminUser.id, 'ADMIN_ACCESS_PASSCODE', 'USER', adminUser.id, {}, req.ip);
       const me = await serializeUserMe(adminUser.id);
       res.json({ token: rawToken, user: me });
@@ -330,6 +343,7 @@ router.post('/claim-admin', authRateLimiter, async (req: Request, res: Response)
     });
 
     const { rawToken } = await createSessionForUser(adminUser.id, req);
+    setSessionCookie(req, res, rawToken);
     await logAudit(adminUser.id, 'ADMIN_CLAIMED', 'USER', adminUser.id, { username: adminUser.username }, req.ip);
     const me = await serializeUserMe(adminUser.id);
     res.status(201).json({ token: rawToken, user: me });
@@ -391,7 +405,38 @@ router.get('/me', requireAuth, async (req: AuthedRequest, res: Response) => {
     res.status(404).json({ error: 'User not found.' });
     return;
   }
-  res.json({ user: me });
+  res.json({ user: me, token: req.sessionToken });
+});
+
+router.post('/verify-email/request', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const code = crypto.randomInt(100000, 999999).toString();
+  emailVerificationCodes.set(req.user!.id, {
+    userId: req.user!.id,
+    code,
+    expiresAt: Date.now() + 15 * 60 * 1000,
+  });
+  res.json({
+    ok: true,
+    message: 'Verification code generated.',
+    previewCode: process.env.NODE_ENV !== 'production' ? code : undefined,
+  });
+});
+
+router.post('/verify-email/confirm', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const candidate = String(req.body?.code || '').trim();
+  const entry = emailVerificationCodes.get(req.user!.id);
+  if (!entry || entry.expiresAt < Date.now() || entry.code !== candidate) {
+    res.status(400).json({ error: 'Invalid or expired verification code.' });
+    return;
+  }
+  await prisma.user.updateMany({
+    where: { id: req.user!.id },
+    data: { isEmailVerified: true },
+  });
+  emailVerificationCodes.delete(req.user!.id);
+  await logAudit(req.user!.id, 'EMAIL_VERIFIED', 'USER', req.user!.id, {}, req.ip);
+  const me = await serializeUserMe(req.user!.id);
+  res.json({ ok: true, user: me });
 });
 
 router.post('/onboarding', requireAuth, async (req: AuthedRequest, res: Response) => {
@@ -488,7 +533,7 @@ router.post('/change-password', requireAuth, async (req: AuthedRequest, res: Res
   }
   await prisma.user.update({
     where: { id: user.id },
-    data: { passwordHash: hashPassword(String(newPassword)) },
+    data: { passwordHash: hashPassword(String(newPassword)), mustChangePassword: false },
   });
   await logAudit(user.id, 'PASSWORD_CHANGED', 'USER', user.id, {}, req.ip);
   res.json({ ok: true });
@@ -520,11 +565,13 @@ router.delete('/sessions/:sessionId', requireAuth, async (req: AuthedRequest, re
 
 router.post('/logout', requireAuth, async (req: AuthedRequest, res: Response) => {
   await prisma.session.deleteMany({ where: { id: req.user!.sessionId } });
+  clearSessionCookie(req, res);
   res.json({ ok: true });
 });
 
 router.post('/logout-all', requireAuth, async (req: AuthedRequest, res: Response) => {
   await prisma.session.deleteMany({ where: { userId: req.user!.id } });
+  clearSessionCookie(req, res);
   await logAudit(req.user!.id, 'LOGOUT_ALL_DEVICES', 'USER', req.user!.id, {}, req.ip);
   res.json({ ok: true });
 });

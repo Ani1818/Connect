@@ -36,6 +36,8 @@ export interface CurrentUser {
   isVerified: boolean;
   isEmailVerified: boolean;
   twoFactorEnabled: boolean;
+  mustChangePassword?: boolean;
+  isDevAccount?: boolean;
   isOnline: boolean;
   lastActiveAt: string;
   createdAt: string;
@@ -90,6 +92,7 @@ export interface PostItem {
   audience: string;
   isPinned: boolean;
   viewsCount: number;
+  sharesCount?: number;
   createdAt: string;
   updatedAt: string;
   author: AuthorSummary;

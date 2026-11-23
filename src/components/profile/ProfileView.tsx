@@ -9,6 +9,7 @@ import {
   MapPin,
   MessageSquare,
   QrCode,
+  ShieldAlert,
   Star,
   UserCheck,
   UserPlus,
@@ -70,6 +71,7 @@ export function ProfileView({
   const [editOpen, setEditOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
 
+  const [editUsername, setEditUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
   const [website, setWebsite] = useState('');
@@ -81,6 +83,7 @@ export function ProfileView({
     try {
       const data = await apiFetch<{ profile: ProfileData }>(`/api/users/${encodeURIComponent(username)}`);
       setProfile(data.profile);
+      setEditUsername(data.profile.username);
       setDisplayName(data.profile.displayName);
       setBio(data.profile.bio);
       setWebsite(data.profile.website);
@@ -149,14 +152,18 @@ export function ProfileView({
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch('/api/users/me/profile', {
+      const res = await apiFetch<{ username?: string }>('/api/users/me/profile', {
         method: 'PATCH',
-        body: JSON.stringify({ displayName, bio, website, location, isPrivate }),
+        body: JSON.stringify({ username: editUsername, displayName, bio, website, location, isPrivate }),
       });
       await refreshUser();
       setEditOpen(false);
-      loadProfile();
       onToast('Profile updated.');
+      if (res.username && res.username !== username) {
+        navigate(`/profile/${res.username}`);
+      } else {
+        loadProfile();
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Update failed.');
     }
@@ -331,6 +338,13 @@ export function ProfileView({
                 </button>
                 <button
                   type="button"
+                  onClick={() => handleSafetyAction('restrict', profile.viewerState.isRestricted)}
+                  className="px-2.5 py-1 rounded-lg clay-secondary flex items-center gap-1"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" /> {profile.viewerState.isRestricted ? 'Unrestrict' : 'Restrict'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleSafetyAction('block', profile.viewerState.isBlocked)}
                   className="px-2.5 py-1 rounded-lg clay-secondary text-rose-400 flex items-center gap-1"
                 >
@@ -450,15 +464,27 @@ export function ProfileView({
       {/* Edit Profile Modal */}
       <GlassModal open={editOpen} onClose={() => setEditOpen(false)} title="Edit Profile">
         <form onSubmit={saveProfile} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold mb-1">Display Name</label>
-            <input
-              type="text"
-              required
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold mb-1">Username</label>
+              <input
+                type="text"
+                required
+                value={editUsername}
+                onChange={(e) => setEditUsername(e.target.value.toLowerCase())}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Display Name</label>
+              <input
+                type="text"
+                required
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
+              />
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold mb-1">Bio</label>

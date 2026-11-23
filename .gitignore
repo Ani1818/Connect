@@ -9,7 +9,11 @@ coverage/
 database/*.db
 database/*.db-journal
 database/*.db-wal
+database/dev-testing-state.json
 storage/**/*
 !storage/**/.gitkeep
 backups/**/*
 !backups/.gitkeep
+playwright-report/
+test-results/
+

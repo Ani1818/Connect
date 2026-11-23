@@ -24,6 +24,8 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
   const [twoFaSecret, setTwoFaSecret] = useState('');
   const [twoFaCode, setTwoFaCode] = useState('');
   const [disablePass, setDisablePass] = useState('');
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyPending, setVerifyPending] = useState(false);
 
   const loadExtra = async () => {
     const [sRes, safetyRes] = await Promise.all([
@@ -108,6 +110,35 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
       onToast('Two-factor authentication disabled.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to disable 2FA.');
+    }
+  };
+
+  const requestEmailVerification = async () => {
+    try {
+      const res = await apiFetch<{ message: string; previewCode?: string }>('/api/auth/verify-email/request', {
+        method: 'POST',
+      });
+      if (res.previewCode) setVerifyCode(res.previewCode);
+      setVerifyPending(true);
+      onToast(res.message);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Verification request failed.');
+    }
+  };
+
+  const confirmEmailVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/auth/verify-email/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ code: verifyCode }),
+      });
+      setVerifyPending(false);
+      setVerifyCode('');
+      await refreshUser();
+      onToast('Email verified!');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Invalid verification code.');
     }
   };
 
@@ -226,6 +257,24 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
               <option value="nobody">Nobody</option>
             </select>
           </div>
+          <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={user.settings.pushNotifications}
+              onChange={(e) => updateSetting({ pushNotifications: e.target.checked })}
+              className="accent-[#6C4CE3]"
+            />
+            <span>Real-time push notifications</span>
+          </label>
+          <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={user.settings.emailNotifications}
+              onChange={(e) => updateSetting({ emailNotifications: e.target.checked })}
+              className="accent-[#6C4CE3]"
+            />
+            <span>Email activity digests</span>
+          </label>
         </div>
       </section>
 
@@ -234,6 +283,37 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
         <h2 className="font-display text-base font-bold flex items-center gap-2">
           <Shield className="w-4 h-4 text-[#8CCBFF]" /> Security & Two-Factor Authentication
         </h2>
+
+        <div className="p-3.5 rounded-xl clay-secondary flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <p className="font-semibold">
+              Account Email Verification:{' '}
+              <span className={user.isEmailVerified ? 'text-emerald-400' : 'text-amber-300'}>
+                {user.isEmailVerified ? 'Verified' : 'Unverified'}
+              </span>
+            </p>
+            <p className="text-[var(--text-secondary)]">{user.email || 'No email attached'}</p>
+          </div>
+          {!verifyPending ? (
+            <button type="button" onClick={requestEmailVerification} className="px-3 py-1.5 rounded-xl clay-button font-semibold">
+              {user.isEmailVerified ? 'Re-verify Email' : 'Verify Email'}
+            </button>
+          ) : (
+            <form onSubmit={confirmEmailVerification} className="flex items-center gap-2">
+              <input
+                type="text"
+                required
+                value={verifyCode}
+                onChange={(e) => setVerifyCode(e.target.value)}
+                placeholder="6-digit code"
+                className="w-28 px-2.5 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] font-mono text-xs"
+              />
+              <button type="submit" className="px-3 py-1.5 rounded-xl clay-button font-semibold">
+                Confirm
+              </button>
+            </form>
+          )}
+        </div>
 
         {user.twoFactorEnabled ? (
           <form onSubmit={disable2FA} className="p-4 rounded-xl clay-secondary space-y-3">

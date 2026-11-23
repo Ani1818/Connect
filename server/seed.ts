@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from './db.js';
 import { hashPassword } from './security.js';
+import { seedDevTestAccounts } from './seed-dev.js';
 import { ensureLocalDirectories, ensureSampleReelVideo } from './storage.js';
 
 function copyAssetToStorage(srcRelative: string, category: string, destFilename: string): string {
@@ -20,7 +21,12 @@ function copyAssetToStorage(srcRelative: string, category: string, destFilename:
 export async function seedDatabaseIfEmpty(): Promise<void> {
   ensureLocalDirectories();
   const existingUsers = await prisma.user.count();
-  if (existingUsers > 0) return;
+  if (existingUsers > 0) {
+    if (process.env.NODE_ENV !== 'production') {
+      await seedDevTestAccounts();
+    }
+    return;
+  }
 
   const ariaAvatar = copyAssetToStorage(
     'src/assets/images/avatar_aria_1795440602417.jpg',
@@ -568,4 +574,8 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       isActive: true,
     },
   });
+
+  if (process.env.NODE_ENV !== 'production') {
+    await seedDevTestAccounts();
+  }
 }

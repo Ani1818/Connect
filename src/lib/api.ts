@@ -24,6 +24,7 @@ export function mediaUrl(url: string): string {
 
 export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
+  headers.set('X-Requested-With', 'XMLHttpRequest');
   if (authToken) {
     headers.set('Authorization', `Bearer ${authToken}`);
   }
@@ -32,6 +33,7 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   }
 
   const res = await fetch(path, {
+    credentials: 'include',
     ...options,
     headers,
   });

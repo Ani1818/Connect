@@ -39,6 +39,7 @@ export function StoriesBar({
 
   // Story viewer interaction state
   const [questionReply, setQuestionReply] = useState('');
+  const [storyReply, setStoryReply] = useState('');
   const [sliderVal, setSliderVal] = useState(75);
   const [highlightTitle, setHighlightTitle] = useState('');
   const [showViewers, setShowViewers] = useState(false);
@@ -113,6 +114,25 @@ export function StoriesBar({
       onToast(`Reacted ${emoji}`);
     } catch {
       // Ignore
+    }
+  };
+
+  const sendStoryReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeGroup || !storyReply.trim()) return;
+    try {
+      const conv = await apiFetch<{ conversationId: string }>('/api/messages/conversations', {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId: activeGroup.author.id }),
+      });
+      await apiFetch(`/api/messages/conversations/${conv.conversationId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ content: `Story reply: ${storyReply.trim()}` }),
+      });
+      setStoryReply('');
+      onToast(`Replied to @${activeGroup.author.username}'s story.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not send story reply.');
     }
   };
 
@@ -366,22 +386,36 @@ export function StoriesBar({
                   )}
                 </div>
               ) : (
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {['🔥', '❤️', '👏', '😮'].map((em) => (
-                      <button
-                        key={em}
-                        type="button"
-                        onClick={() => sendReaction(em)}
-                        className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-base"
-                      >
-                        {em}
-                      </button>
-                    ))}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {['🔥', '❤️', '👏', '😮'].map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => sendReaction(em)}
+                          className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-base"
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+                    <button type="button" onClick={nextSlide} className="px-3 py-2 rounded-xl bg-white/15 text-xs font-semibold flex items-center gap-1">
+                      Next <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <button type="button" onClick={nextSlide} className="px-3 py-2 rounded-xl bg-white/15 text-xs font-semibold flex items-center gap-1">
-                    Next <Send className="w-3.5 h-3.5" />
-                  </button>
+                  <form onSubmit={sendStoryReply} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={storyReply}
+                      onChange={(e) => setStoryReply(e.target.value)}
+                      placeholder={`Reply to @${activeGroup.author.username}...`}
+                      className="flex-1 px-3.5 py-2 rounded-xl bg-black/45 border border-white/20 text-xs text-white placeholder:text-white/60"
+                    />
+                    <button type="submit" disabled={!storyReply.trim()} className="px-3 py-2 rounded-xl clay-button text-xs font-semibold flex items-center gap-1">
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
                 </div>
               )}
             </div>

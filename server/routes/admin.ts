@@ -38,12 +38,13 @@ router.post('/reports', requireAuth, async (req: AuthedRequest, res: Response) =
   res.status(201).json({ report });
 });
 
-// Admin & Moderator protected endpoints
-router.get('/overview', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (_req: AuthedRequest, res: Response) => {
+// Strict ADMIN RBAC enforcement for all administrative management routes
+router.get('/overview', requireAuth, requireRole('ADMIN'), async (_req: AuthedRequest, res: Response) => {
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const [
     totalUsers,
     activeUsers,
+    suspendedUsers,
     newRegistrations,
     totalPosts,
     totalMessages,
@@ -53,6 +54,7 @@ router.get('/overview', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (_
   ] = await Promise.all([
     prisma.user.count(),
     prisma.user.count({ where: { lastActiveAt: { gte: since24h } } }),
+    prisma.user.count({ where: { isSuspended: true } }),
     prisma.user.count({ where: { createdAt: { gte: since24h } } }),
     prisma.post.count(),
     prisma.message.count(),
@@ -72,6 +74,8 @@ router.get('/overview', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (_
     metrics: {
       totalUsers,
       activeUsers,
+      suspendedUsers,
+      activeAccounts: totalUsers - suspendedUsers,
       newRegistrations,
       totalPosts,
       totalMessages,
@@ -83,14 +87,24 @@ router.get('/overview', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (_
   });
 });
 
-router.get('/users', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (req: AuthedRequest, res: Response) => {
+router.get('/users', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
   const q = String(req.query.q || '').trim().toLowerCase();
+  const status = String(req.query.status || 'all').toLowerCase();
   const users = await prisma.user.findMany({
-    where: q
-      ? {
-          OR: [{ username: { contains: q } }, { email: { contains: q } }],
-        }
-      : {},
+    where: {
+      ...(q
+        ? {
+            OR: [{ username: { contains: q } }, { email: { contains: q } }],
+          }
+        : {}),
+      ...(status === 'suspended'
+        ? { isSuspended: true }
+        : status === 'active'
+        ? { isSuspended: false, isDeactivated: false }
+        : status === 'admin'
+        ? { role: 'ADMIN' }
+        : {}),
+    },
     include: {
       profile: true,
       _count: { select: { posts: true, followers: true, messages: true } },
@@ -105,19 +119,55 @@ router.get('/users', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (req:
       email: u.email,
       role: u.role,
       isVerified: u.isVerified,
+      isEmailVerified: u.isEmailVerified,
       isSuspended: u.isSuspended,
       isDeactivated: u.isDeactivated,
+      isDevAccount: u.isDevAccount,
       isOnline: u.isOnline,
       lastActiveAt: u.lastActiveAt,
       createdAt: u.createdAt,
       displayName: u.profile?.displayName || u.username,
+      bio: u.profile?.bio || '',
       avatarUrl: u.profile?.avatarUrl || '',
       counts: u._count,
     })),
   });
 });
 
-router.patch('/users/:userId', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (req: AuthedRequest, res: Response) => {
+router.get('/users/:userId', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
+  const user = await prisma.user.findUnique({
+    where: { id: String(req.params.userId) },
+    include: {
+      profile: true,
+      posts: { take: 5, orderBy: { createdAt: 'desc' } },
+      _count: { select: { posts: true, followers: true, following: true, messages: true } },
+    },
+  });
+  if (!user) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+  res.json({
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      isVerified: user.isVerified,
+      isEmailVerified: user.isEmailVerified,
+      isSuspended: user.isSuspended,
+      isDeactivated: user.isDeactivated,
+      isOnline: user.isOnline,
+      lastActiveAt: user.lastActiveAt,
+      createdAt: user.createdAt,
+      profile: user.profile,
+      posts: user.posts,
+      counts: user._count,
+    },
+  });
+});
+
+router.patch('/users/:userId', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
   const targetId = String(req.params.userId);
   const { isSuspended, isVerified, role } = req.body || {};
   const data: Record<string, unknown> = {};
@@ -145,7 +195,63 @@ router.patch('/users/:userId', requireAuth, requireRole('ADMIN', 'MODERATOR'), a
   res.json({ user: updated });
 });
 
-router.get('/reports', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (_req: AuthedRequest, res: Response) => {
+router.get('/posts', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
+  const q = String(req.query.q || '').trim();
+  const posts = await prisma.post.findMany({
+    where: q ? { caption: { contains: q } } : {},
+    include: {
+      author: { select: { id: true, username: true, isSuspended: true } },
+      _count: { select: { likes: true, comments: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 60,
+  });
+  res.json({ posts });
+});
+
+router.delete('/posts/:postId', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
+  const postId = String(req.params.postId);
+  await prisma.post.deleteMany({ where: { id: postId } });
+  await logAudit(req.user!.id, 'ADMIN_POST_DELETED', 'POST', postId, {}, req.ip);
+  res.json({ ok: true });
+});
+
+router.get('/communities', requireAuth, requireRole('ADMIN'), async (_req: AuthedRequest, res: Response) => {
+  const communities = await prisma.community.findMany({
+    include: {
+      owner: { select: { id: true, username: true } },
+      _count: { select: { members: true, channels: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+  res.json({ communities });
+});
+
+router.patch('/communities/:id', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
+  const id = String(req.params.id);
+  const existing = await prisma.community.findUnique({ where: { id } });
+  if (!existing) {
+    res.status(404).json({ error: 'Community not found.' });
+    return;
+  }
+  const updated = await prisma.community.update({
+    where: { id },
+    data: {
+      ...(req.body?.isPublic !== undefined ? { isPublic: Boolean(req.body.isPublic) } : {}),
+    },
+  });
+  await logAudit(req.user!.id, 'ADMIN_COMMUNITY_UPDATED', 'COMMUNITY', id, { isPublic: updated.isPublic }, req.ip);
+  res.json({ community: updated });
+});
+
+router.delete('/communities/:id', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
+  const id = String(req.params.id);
+  await prisma.community.deleteMany({ where: { id } });
+  await logAudit(req.user!.id, 'ADMIN_COMMUNITY_DELETED', 'COMMUNITY', id, {}, req.ip);
+  res.json({ ok: true });
+});
+
+router.get('/reports', requireAuth, requireRole('ADMIN'), async (_req: AuthedRequest, res: Response) => {
   const reports = await prisma.report.findMany({
     include: {
       reporter: { include: { profile: true } },
@@ -157,7 +263,7 @@ router.get('/reports', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (_r
   res.json({ reports });
 });
 
-router.patch('/reports/:reportId', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (req: AuthedRequest, res: Response) => {
+router.patch('/reports/:reportId', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
   const reportId = String(req.params.reportId);
   const { status, resolutionNote = '', removeTargetContent = false } = req.body || {};
   const report = await prisma.report.findUnique({ where: { id: reportId } });
@@ -188,7 +294,7 @@ router.patch('/reports/:reportId', requireAuth, requireRole('ADMIN', 'MODERATOR'
   res.json({ report: updated });
 });
 
-router.get('/announcements', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (_req, res: Response) => {
+router.get('/announcements', requireAuth, requireRole('ADMIN'), async (_req, res: Response) => {
   const announcements = await prisma.platformAnnouncement.findMany({
     include: { author: { select: { username: true } } },
     orderBy: { createdAt: 'desc' },
@@ -227,7 +333,7 @@ router.patch('/announcements/:id', requireAuth, requireRole('ADMIN'), async (req
   res.json({ announcement: ann });
 });
 
-router.get('/audit-logs', requireAuth, requireRole('ADMIN', 'MODERATOR'), async (_req: AuthedRequest, res: Response) => {
+router.get('/audit-logs', requireAuth, requireRole('ADMIN'), async (_req: AuthedRequest, res: Response) => {
   const logs = await prisma.auditLog.findMany({
     include: { actor: { select: { username: true, role: true } } },
     orderBy: { createdAt: 'desc' },

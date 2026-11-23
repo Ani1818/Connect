@@ -1,8 +1,11 @@
+import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import type { Request, Response } from 'express';
 import path from 'path';
 import { prisma } from './db.js';
 
 const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+export const SESSION_COOKIE_NAME = 'connect_session';
 
 export function getSessionSecret(): string {
   return process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
@@ -11,12 +14,14 @@ export function getSessionSecret(): string {
 }
 
 export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+  return bcrypt.hashSync(password, 12);
 }
 
 export function verifyPassword(password: string, stored: string): boolean {
+  if (!stored) return false;
+  if (stored.startsWith('$2a$') || stored.startsWith('$2b$') || stored.startsWith('$2y$')) {
+    return bcrypt.compareSync(password, stored);
+  }
   const parts = stored.split(':');
   if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;
@@ -33,6 +38,56 @@ export function generateSessionToken(): string {
 
 export function hashToken(token: string): string {
   return crypto.createHmac('sha256', getSessionSecret()).update(token).digest('hex');
+}
+
+export function parseCookieHeader(cookieHeader = ''): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+export function setSessionCookie(req: Request, res: Response, rawToken: string): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${7 * 24 * 60 * 60}`,
+  ];
+  if (isHttps) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+export function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+  ];
+  if (isHttps) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 export function signMediaAccessToken(userId: string | null, category: string, filename: string): string {

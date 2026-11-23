@@ -18,7 +18,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [token, setTokenState] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const { setTheme, setReducedMotion } = useTheme();
 
   const applyUserPreferences = useCallback(
@@ -42,10 +42,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshUser = useCallback(async () => {
-    if (!token) return;
-    setLoading(true);
     try {
-      const data = await apiFetch<{ user: CurrentUser }>('/api/auth/me');
+      const data = await apiFetch<{ user: CurrentUser; token?: string }>('/api/auth/me');
+      if (data.token) {
+        setAuthToken(data.token);
+        setTokenState(data.token);
+      }
       setUser(data.user);
       applyUserPreferences(data.user);
     } catch {
@@ -55,11 +57,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [token, applyUserPreferences]);
+  }, [applyUserPreferences]);
+
+  useEffect(() => {
+    refreshUser();
+  }, [refreshUser]);
 
   const logout = useCallback(async () => {
     try {
-      if (token) await apiFetch('/api/auth/logout', { method: 'POST' });
+      await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // Ignore network errors on logout
     } finally {
@@ -67,11 +73,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setTokenState(null);
       setUser(null);
     }
-  }, [token]);
+  }, []);
 
   const logoutAll = useCallback(async () => {
     try {
-      if (token) await apiFetch('/api/auth/logout-all', { method: 'POST' });
+      await apiFetch('/api/auth/logout-all', { method: 'POST' });
     } catch {
       // Ignore
     } finally {
@@ -79,11 +85,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setTokenState(null);
       setUser(null);
     }
-  }, [token]);
-
-  useEffect(() => {
-    // Keep session token strictly in memory; clean unmount
-    return () => {};
   }, []);
 
   return (

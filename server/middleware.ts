@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { prisma } from './db.js';
-import { hashToken } from './security.js';
+import { SESSION_COOKIE_NAME, hashToken, parseCookieHeader } from './security.js';
 
 export interface AuthUser {
   id: string;
@@ -16,6 +16,20 @@ export interface AuthUser {
 
 export interface AuthedRequest extends Request {
   user?: AuthUser;
+  sessionToken?: string;
+}
+
+function isSameOriginCookieRequest(req: Request): boolean {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
+  if (req.headers['x-requested-with']) return true;
+  const origin = req.headers.origin;
+  const expectedHost = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+  if (!origin || !expectedHost) return false;
+  try {
+    return new URL(origin).host === expectedHost;
+  } catch {
+    return false;
+  }
 }
 
 async function resolveSessionFromToken(rawToken: string): Promise<AuthUser | null> {
@@ -51,16 +65,25 @@ async function resolveSessionFromToken(rawToken: string): Promise<AuthUser | nul
   };
 }
 
+function extractToken(req: Request): { token: string; fromCookie: boolean } {
+  const authHeader = req.headers.authorization;
+  const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (bearer) return { token: bearer, fromCookie: false };
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  if (queryToken) return { token: queryToken, fromCookie: false };
+  const cookies = parseCookieHeader(req.headers.cookie || '');
+  const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
+  return { token: cookieToken, fromCookie: Boolean(cookieToken) };
+}
+
 export async function optionalAuth(req: AuthedRequest, _res: Response, next: NextFunction): Promise<void> {
   try {
-    const authHeader = req.headers.authorization;
-    const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-    const token = bearer || queryToken;
-    if (token) {
+    const { token, fromCookie } = extractToken(req);
+    if (token && (!fromCookie || isSameOriginCookieRequest(req))) {
       const user = await resolveSessionFromToken(token);
       if (user) {
         req.user = user;
+        req.sessionToken = token;
       }
     }
   } catch {
@@ -71,10 +94,13 @@ export async function optionalAuth(req: AuthedRequest, _res: Response, next: Nex
 
 export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
   try {
-    const authHeader = req.headers.authorization;
-    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const { token, fromCookie } = extractToken(req);
     if (!token) {
       res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (fromCookie && !isSameOriginCookieRequest(req)) {
+      res.status(403).json({ error: 'Cross-origin cookie mutation rejected.' });
       return;
     }
     const user = await resolveSessionFromToken(token);
@@ -83,6 +109,7 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
       return;
     }
     req.user = user;
+    req.sessionToken = token;
     next();
   } catch {
     res.status(401).json({ error: 'Authentication failed.' });

@@ -14,6 +14,7 @@ import { NotificationsView } from './components/notifications/NotificationsView'
 import { ProfileView } from './components/profile/ProfileView';
 import { ReelsView } from './components/reels/ReelsView';
 import { SettingsView } from './components/settings/SettingsView';
+import { DevTestingDashboard } from './components/testing/DevTestingDashboard';
 import { ReportModal } from './components/ui/Primitives';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { RouterProvider, useRouter } from './context/RouterContext';
@@ -21,7 +22,7 @@ import { SocketProvider } from './context/SocketContext';
 import { ThemeProvider } from './context/ThemeContext';
 
 function AppContent() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const { pathname, navigate } = useRouter();
 
   const [composerOpen, setComposerOpen] = useState(false);
@@ -39,6 +40,27 @@ function AppContent() {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3400);
   };
+
+  if (import.meta.env.DEV && pathname.startsWith('/dev/testing') && !user) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <DevTestingDashboard onToast={showToast} />
+        {toast && (
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl clay-surface text-xs font-semibold shadow-xl">
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (loading && !user) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center">
+        <div className="clay-surface px-6 py-4 text-sm font-semibold">Loading CONNECT...</div>
+      </div>
+    );
+  }
 
   if (!user) {
     const mode = pathname === '/register' ? 'register' : 'login';
@@ -58,7 +80,8 @@ function AppContent() {
     pathname.startsWith('/messages') ||
     pathname.startsWith('/communities') ||
     pathname.startsWith('/creator') ||
-    pathname.startsWith('/admin');
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/dev/testing');
 
   const renderPage = () => {
     if (pathname === '/login' || pathname === '/register' || pathname === '/') {
@@ -99,6 +122,9 @@ function AppContent() {
     }
     if (pathname.startsWith('/admin')) {
       return <AdminDashboardView onToast={showToast} />;
+    }
+    if (import.meta.env.DEV && pathname.startsWith('/dev/testing')) {
+      return <DevTestingDashboard onToast={showToast} />;
     }
     if (pathname.startsWith('/profile/')) {
       const uname = pathname.slice('/profile/'.length).split('/')[0];

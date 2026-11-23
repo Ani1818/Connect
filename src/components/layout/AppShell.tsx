@@ -4,6 +4,7 @@ import {
   Bell,
   Compass,
   Film,
+  FlaskConical,
   Home,
   LogOut,
   Menu,
@@ -87,8 +88,11 @@ export function AppShell({
     { label: 'Creator Studio', path: '/creator', icon: BarChart3 },
     { label: 'Profile', path: `/profile/${user?.username || ''}`, icon: User },
     { label: 'Settings', path: '/settings', icon: Settings },
-    ...(user && ['ADMIN', 'MODERATOR'].includes(user.role)
+    ...(user && user.role === 'ADMIN'
       ? [{ label: 'Admin', path: '/admin', icon: Shield }]
+      : []),
+    ...(import.meta.env.DEV
+      ? [{ label: 'Dev Testing', path: '/dev/testing', icon: FlaskConical }]
       : []),
   ];
 

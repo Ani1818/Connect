@@ -92,6 +92,9 @@ router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
     return true;
   });
 
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(30, Math.max(1, Number(req.query.limit) || 10));
+
   // Multi-signal ranking for 'for-you' (recency + engagement + relationship affinity + media richness)
   const ranked =
     tab === 'for-you'
@@ -108,14 +111,25 @@ router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
         })
       : visible;
 
+  const totalCount = ranked.length;
+  const start = (page - 1) * limit;
+  const paginated = ranked.slice(start, start + limit);
+  const hasMore = start + paginated.length < totalCount;
+
   res.json({
-    posts: ranked.map((p) => ({
+    page,
+    limit,
+    totalCount,
+    hasMore,
+    nextPage: hasMore ? page + 1 : null,
+    posts: paginated.map((p) => ({
       id: p.id,
       caption: p.caption,
       location: p.location,
       audience: p.audience,
       isPinned: p.isPinned,
       viewsCount: p.viewsCount,
+      sharesCount: p.sharesCount,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
       author: {
@@ -414,6 +428,13 @@ router.post('/:postId/view', async (req, res: Response) => {
   const postId = String(req.params.postId);
   await prisma.post.updateMany({ where: { id: postId }, data: { viewsCount: { increment: 1 } } }).catch(() => {});
   res.json({ ok: true });
+});
+
+router.post('/:postId/share', async (req, res: Response) => {
+  const postId = String(req.params.postId);
+  await prisma.post.updateMany({ where: { id: postId }, data: { sharesCount: { increment: 1 } } }).catch(() => {});
+  const updated = await prisma.post.findUnique({ where: { id: postId }, select: { sharesCount: true } });
+  res.json({ sharesCount: updated?.sharesCount ?? 0 });
 });
 
 export default router;

@@ -210,13 +210,16 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
 
     socket.on('call:end', async ({ callId, conversationId, durationSec }: { callId: string; conversationId: string; durationSec?: number }) => {
       if (!callId) return;
+      const existing = await prisma.callRecord.findUnique({ where: { id: callId } });
+      const cleanDuration = Math.max(0, Number(durationSec) || 0);
+      const nextStatus = existing?.status === 'RINGING' && cleanDuration === 0 ? 'MISSED' : 'ENDED';
       await prisma.callRecord
         .updateMany({
           where: { id: callId },
-          data: { status: 'ENDED', endedAt: new Date(), durationSec: Math.max(0, Number(durationSec) || 0) },
+          data: { status: nextStatus, endedAt: new Date(), durationSec: cleanDuration },
         })
         .catch(() => {});
-      io.to(`conv:${conversationId}`).emit('call:ended', { callId, conversationId, endedBy: user.id });
+      io.to(`conv:${conversationId}`).emit('call:ended', { callId, conversationId, endedBy: user.id, status: nextStatus });
     });
 
     socket.on('webrtc:offer', ({ targetUserId, callId, offer }: { targetUserId: string; callId: string; offer: unknown }) => {

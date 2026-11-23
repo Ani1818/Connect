@@ -13,6 +13,7 @@ import {
   Pin,
   Repeat2,
   Send,
+  Share2,
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -83,6 +84,17 @@ export function PostCard({
       onToast(res.reposted ? 'Reposted to your followers.' : 'Repost removed.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Repost failed.');
+    }
+  };
+
+  const handleShare = async () => {
+    try {
+      const res = await apiFetch<{ sharesCount: number }>(`/api/posts/${post.id}/share`, { method: 'POST' });
+      onUpdated({ ...post, sharesCount: res.sharesCount });
+      navigator.clipboard?.writeText(`${window.location.origin}/profile/${post.author.username}`);
+      onToast('Post link copied and share recorded.');
+    } catch {
+      onToast('Could not share post.');
     }
   };
 
@@ -413,6 +425,16 @@ export function PostCard({
           >
             <Repeat2 className="w-4 h-4" />
             <span className="font-mono">{post.counts.reposts}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleShare}
+            aria-label="Share post"
+            className="min-h-[40px] px-2.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <Share2 className="w-4 h-4" />
+            <span className="font-mono">{post.sharesCount || 0}</span>
           </button>
         </div>
 

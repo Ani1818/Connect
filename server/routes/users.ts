@@ -190,7 +190,26 @@ router.delete('/me/account', requireAuth, async (req: AuthedRequest, res: Respon
 });
 
 router.patch('/me/profile', requireAuth, async (req: AuthedRequest, res: Response) => {
-  const { displayName, bio, website, location, isPrivate } = req.body || {};
+  const { username, displayName, bio, website, location, isPrivate } = req.body || {};
+
+  let updatedUsername = req.user!.username;
+  if (username !== undefined) {
+    const clean = String(username).trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,24}$/.test(clean)) {
+      res.status(400).json({ error: 'Username must be 3–24 lowercase letters, numbers, or underscores.' });
+      return;
+    }
+    if (clean !== req.user!.username) {
+      const taken = await prisma.user.findUnique({ where: { username: clean } });
+      if (taken) {
+        res.status(409).json({ error: 'Username is already taken.' });
+        return;
+      }
+      await prisma.user.update({ where: { id: req.user!.id }, data: { username: clean } });
+      updatedUsername = clean;
+    }
+  }
+
   const cleanWebsite = website !== undefined ? sanitizeExternalUrl(String(website)) : undefined;
   const profileData = {
     ...(displayName !== undefined ? { displayName: String(displayName).trim().slice(0, 60) } : {}),
@@ -204,11 +223,11 @@ router.patch('/me/profile', requireAuth, async (req: AuthedRequest, res: Respons
     update: profileData,
     create: {
       userId: req.user!.id,
-      displayName: String(displayName || req.user!.username).trim().slice(0, 60),
+      displayName: String(displayName || updatedUsername).trim().slice(0, 60),
       ...profileData,
     },
   });
-  res.json({ profile });
+  res.json({ profile, username: updatedUsername });
 });
 
 router.post('/me/avatar', requireAuth, uploadProfileMedia.single('file'), async (req: AuthedRequest, res: Response) => {

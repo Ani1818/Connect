@@ -95,7 +95,8 @@ export function AuthPages({
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({ identifier, password, totpCode: needs2FA ? totpCode : undefined }),
       });
       const data = await res.json();
@@ -218,6 +219,15 @@ export function AuthPages({
           <span>CONNECT</span>
         </button>
         <div className="flex items-center gap-3 shrink-0">
+          {import.meta.env.DEV && (
+            <button
+              type="button"
+              onClick={() => navigate('/dev/testing')}
+              className="px-3 py-2 rounded-xl text-xs font-semibold clay-secondary text-[#8CCBFF] whitespace-nowrap shrink-0"
+            >
+              Dev Testing
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleTheme}

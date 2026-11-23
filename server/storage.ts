@@ -62,7 +62,9 @@ export function createCategoryUploader(category: StorageCategory, maxSizeMb = 30
       if (ALLOWED_MIME_TYPES[file.mimetype]) {
         cb(null, true);
       } else {
-        cb(new Error(`Unsupported file type: ${file.mimetype}`));
+        const err = new Error(`Unsupported file type: ${file.mimetype}`) as Error & { statusCode?: number };
+        err.statusCode = 400;
+        cb(err);
       }
     },
   });

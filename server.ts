@@ -11,6 +11,7 @@ import adminRouter from './server/routes/admin.js';
 import authRouter from './server/routes/auth.js';
 import communitiesRouter from './server/routes/communities.js';
 import creatorRouter from './server/routes/creator.js';
+import devTestingRouter from './server/routes/devTesting.js';
 import exploreRouter from './server/routes/explore.js';
 import liveRouter from './server/routes/live.js';
 import messagesRouter from './server/routes/messages.js';
@@ -86,6 +87,9 @@ async function bootstrap() {
   app.use('/api/creator', creatorRouter);
   app.use('/api/live', liveRouter);
   app.use('/api/admin', adminRouter);
+  if (process.env.NODE_ENV !== 'production') {
+    app.use('/api/dev/testing', devTestingRouter);
+  }
 
   app.get('/api/health', async (_req, res) => {
     try {
@@ -95,6 +99,20 @@ async function bootstrap() {
       res.status(500).json({ status: 'error', error: String(err) });
     }
   });
+
+  app.use(
+    '/api',
+    (
+      err: Error & { status?: number; statusCode?: number; code?: string },
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      const isMulter = err?.name === 'MulterError' || typeof err?.code === 'string' && err.code.startsWith('LIMIT_');
+      const status = err?.statusCode || err?.status || (isMulter ? 400 : 500);
+      res.status(status).json({ error: err?.message || 'Unexpected server error.' });
+    }
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
