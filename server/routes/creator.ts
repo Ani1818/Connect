@@ -107,7 +107,7 @@ router.delete('/comments/:commentId', requireAuth, async (req: AuthedRequest, re
     res.status(403).json({ error: 'Cannot delete this comment.' });
     return;
   }
-  await prisma.comment.delete({ where: { id: comment.id } });
+  await prisma.comment.deleteMany({ where: { id: comment.id } });
   res.json({ ok: true });
 });
 

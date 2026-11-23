@@ -31,12 +31,12 @@ async function resolveSessionFromToken(rawToken: string): Promise<AuthUser | nul
   if (session.user.isSuspended || session.user.isDeactivated) {
     return null;
   }
-  // Update lastUsedAt asynchronously without blocking
+  // Update lastUsedAt asynchronously without blocking or throwing P2025 if session was concurrently deleted
   prisma.session
-    .update({ where: { id: session.id }, data: { lastUsedAt: new Date() } })
+    .updateMany({ where: { id: session.id }, data: { lastUsedAt: new Date() } })
     .catch(() => {});
   prisma.user
-    .update({ where: { id: session.user.id }, data: { lastActiveAt: new Date() } })
+    .updateMany({ where: { id: session.user.id }, data: { lastActiveAt: new Date() } })
     .catch(() => {});
 
   return {

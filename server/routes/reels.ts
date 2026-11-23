@@ -128,7 +128,7 @@ router.post('/:reelId/like', requireAuth, async (req: AuthedRequest, res: Respon
   const reelId = String(req.params.reelId);
   const existing = await prisma.reelLike.findUnique({ where: { reelId_userId: { reelId, userId: req.user!.id } } });
   if (existing) {
-    await prisma.reelLike.delete({ where: { id: existing.id } });
+    await prisma.reelLike.deleteMany({ where: { id: existing.id } });
   } else {
     await prisma.reelLike.create({ data: { reelId, userId: req.user!.id } });
   }
@@ -140,7 +140,7 @@ router.post('/:reelId/save', requireAuth, async (req: AuthedRequest, res: Respon
   const reelId = String(req.params.reelId);
   const existing = await prisma.reelSave.findUnique({ where: { reelId_userId: { reelId, userId: req.user!.id } } });
   if (existing) {
-    await prisma.reelSave.delete({ where: { id: existing.id } });
+    await prisma.reelSave.deleteMany({ where: { id: existing.id } });
     res.json({ saved: false });
   } else {
     await prisma.reelSave.create({ data: { reelId, userId: req.user!.id } });
@@ -181,12 +181,12 @@ router.post('/:reelId/comments', requireAuth, async (req: AuthedRequest, res: Re
 });
 
 router.post('/:reelId/view', async (req, res: Response) => {
-  await prisma.reel.update({ where: { id: String(req.params.reelId) }, data: { viewsCount: { increment: 1 } } }).catch(() => {});
+  await prisma.reel.updateMany({ where: { id: String(req.params.reelId) }, data: { viewsCount: { increment: 1 } } }).catch(() => {});
   res.json({ ok: true });
 });
 
 router.post('/:reelId/share', async (req, res: Response) => {
-  await prisma.reel.update({ where: { id: String(req.params.reelId) }, data: { sharesCount: { increment: 1 } } }).catch(() => {});
+  await prisma.reel.updateMany({ where: { id: String(req.params.reelId) }, data: { sharesCount: { increment: 1 } } }).catch(() => {});
   res.json({ ok: true });
 });
 

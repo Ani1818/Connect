@@ -281,7 +281,7 @@ router.delete('/:postId', requireAuth, async (req: AuthedRequest, res: Response)
     res.status(404).json({ error: 'Post not found or forbidden.' });
     return;
   }
-  await prisma.post.delete({ where: { id: postId } });
+  await prisma.post.deleteMany({ where: { id: postId } });
   res.json({ ok: true });
 });
 
@@ -296,7 +296,7 @@ router.post('/:postId/like', requireAuth, async (req: AuthedRequest, res: Respon
     where: { userId_postId: { userId: req.user!.id, postId } },
   });
   if (existing) {
-    await prisma.like.delete({ where: { id: existing.id } });
+    await prisma.like.deleteMany({ where: { id: existing.id } });
   } else {
     await prisma.like.create({ data: { userId: req.user!.id, postId } });
     if (post.authorId !== req.user!.id) {
@@ -323,7 +323,7 @@ router.post('/:postId/save', requireAuth, async (req: AuthedRequest, res: Respon
     where: { userId_postId: { userId: req.user!.id, postId } },
   });
   if (existing) {
-    await prisma.savedPost.delete({ where: { id: existing.id } });
+    await prisma.savedPost.deleteMany({ where: { id: existing.id } });
     res.json({ saved: false });
   } else {
     await prisma.savedPost.create({ data: { userId: req.user!.id, postId } });
@@ -337,7 +337,7 @@ router.post('/:postId/repost', requireAuth, async (req: AuthedRequest, res: Resp
     where: { userId_postId: { userId: req.user!.id, postId } },
   });
   if (existing) {
-    await prisma.repost.delete({ where: { id: existing.id } });
+    await prisma.repost.deleteMany({ where: { id: existing.id } });
   } else {
     await prisma.repost.create({ data: { userId: req.user!.id, postId } });
   }
@@ -412,7 +412,7 @@ router.post('/comments/:commentId/react', requireAuth, async (req: AuthedRequest
 
 router.post('/:postId/view', async (req, res: Response) => {
   const postId = String(req.params.postId);
-  await prisma.post.update({ where: { id: postId }, data: { viewsCount: { increment: 1 } } }).catch(() => {});
+  await prisma.post.updateMany({ where: { id: postId }, data: { viewsCount: { increment: 1 } } }).catch(() => {});
   res.json({ ok: true });
 });
 

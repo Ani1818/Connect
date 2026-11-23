@@ -301,8 +301,8 @@ router.post('/conversations/:id/messages', requireAuth, async (req: AuthedReques
     },
   });
 
-  await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
-  await prisma.conversationMember.update({
+  await prisma.conversation.updateMany({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+  await prisma.conversationMember.updateMany({
     where: { id: member.id },
     data: { lastReadAt: new Date(), isRequest: false },
   });
@@ -385,7 +385,7 @@ router.post(
       },
     });
 
-    await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+    await prisma.conversation.updateMany({ where: { id: conversationId }, data: { updatedAt: new Date() } });
     getIO()?.to(`conv:${conversationId}`).emit('message:new', { conversationId, message });
     res.status(201).json({ message });
   }
@@ -446,7 +446,7 @@ router.post('/messages/:messageId/react', requireAuth, async (req: AuthedRequest
     where: { messageId_userId_emoji: { messageId, userId: req.user!.id, emoji } },
   });
   if (existing) {
-    await prisma.messageReaction.delete({ where: { id: existing.id } });
+    await prisma.messageReaction.deleteMany({ where: { id: existing.id } });
   } else {
     await prisma.messageReaction.create({ data: { messageId, userId: req.user!.id, emoji } });
   }
@@ -490,6 +490,14 @@ router.patch('/conversations/:id/preferences', requireAuth, async (req: AuthedRe
   const conversationId = String(req.params.id);
   const { isPinned, isMuted, isArchived, themeColor, disappearingTtlSec, title } = req.body || {};
 
+  const member = await prisma.conversationMember.findUnique({
+    where: { conversationId_userId: { conversationId, userId: req.user!.id } },
+  });
+  if (!member) {
+    res.status(404).json({ error: 'Conversation not found.' });
+    return;
+  }
+
   await prisma.conversationMember.updateMany({
     where: { conversationId, userId: req.user!.id },
     data: {
@@ -500,7 +508,7 @@ router.patch('/conversations/:id/preferences', requireAuth, async (req: AuthedRe
   });
 
   if (themeColor !== undefined || disappearingTtlSec !== undefined || title !== undefined) {
-    await prisma.conversation.update({
+    await prisma.conversation.updateMany({
       where: { id: conversationId },
       data: {
         ...(themeColor ? { themeColor: String(themeColor) } : {}),

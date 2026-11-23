@@ -142,9 +142,10 @@ router.patch('/me/settings', requireAuth, async (req: AuthedRequest, res: Respon
       data[key] = req.body[key];
     }
   }
-  const settings = await prisma.userSettings.update({
+  const settings = await prisma.userSettings.upsert({
     where: { userId: req.user!.id },
-    data,
+    update: data,
+    create: { userId: req.user!.id, ...data },
   });
   res.json({ settings });
 });
@@ -173,7 +174,7 @@ router.get('/me/export', requireAuth, async (req: AuthedRequest, res: Response) 
 });
 
 router.post('/me/deactivate', requireAuth, async (req: AuthedRequest, res: Response) => {
-  await prisma.user.update({
+  await prisma.user.updateMany({
     where: { id: req.user!.id },
     data: { isDeactivated: true, deactivatedAt: new Date(), isOnline: false },
   });
@@ -184,21 +185,27 @@ router.post('/me/deactivate', requireAuth, async (req: AuthedRequest, res: Respo
 
 router.delete('/me/account', requireAuth, async (req: AuthedRequest, res: Response) => {
   await logAudit(req.user!.id, 'ACCOUNT_DELETED', 'USER', req.user!.id, { username: req.user!.username }, req.ip);
-  await prisma.user.delete({ where: { id: req.user!.id } });
+  await prisma.user.deleteMany({ where: { id: req.user!.id } });
   res.json({ ok: true });
 });
 
 router.patch('/me/profile', requireAuth, async (req: AuthedRequest, res: Response) => {
   const { displayName, bio, website, location, isPrivate } = req.body || {};
   const cleanWebsite = website !== undefined ? sanitizeExternalUrl(String(website)) : undefined;
-  const profile = await prisma.profile.update({
+  const profileData = {
+    ...(displayName !== undefined ? { displayName: String(displayName).trim().slice(0, 60) } : {}),
+    ...(bio !== undefined ? { bio: String(bio).slice(0, 300) } : {}),
+    ...(cleanWebsite !== undefined ? { website: cleanWebsite } : {}),
+    ...(location !== undefined ? { location: String(location).slice(0, 80) } : {}),
+    ...(isPrivate !== undefined ? { isPrivate: Boolean(isPrivate) } : {}),
+  };
+  const profile = await prisma.profile.upsert({
     where: { userId: req.user!.id },
-    data: {
-      ...(displayName !== undefined ? { displayName: String(displayName).trim().slice(0, 60) } : {}),
-      ...(bio !== undefined ? { bio: String(bio).slice(0, 300) } : {}),
-      ...(cleanWebsite !== undefined ? { website: cleanWebsite } : {}),
-      ...(location !== undefined ? { location: String(location).slice(0, 80) } : {}),
-      ...(isPrivate !== undefined ? { isPrivate: Boolean(isPrivate) } : {}),
+    update: profileData,
+    create: {
+      userId: req.user!.id,
+      displayName: String(displayName || req.user!.username).trim().slice(0, 60),
+      ...profileData,
     },
   });
   res.json({ profile });
@@ -210,9 +217,10 @@ router.post('/me/avatar', requireAuth, uploadProfileMedia.single('file'), async 
     return;
   }
   const url = `/api/media/profiles/${req.file.filename}`;
-  const profile = await prisma.profile.update({
+  const profile = await prisma.profile.upsert({
     where: { userId: req.user!.id },
-    data: { avatarUrl: url },
+    update: { avatarUrl: url },
+    create: { userId: req.user!.id, displayName: req.user!.username, avatarUrl: url },
   });
   res.json({ avatarUrl: url, profile });
 });
@@ -223,9 +231,10 @@ router.post('/me/cover', requireAuth, uploadProfileMedia.single('file'), async (
     return;
   }
   const url = `/api/media/profiles/${req.file.filename}`;
-  const profile = await prisma.profile.update({
+  const profile = await prisma.profile.upsert({
     where: { userId: req.user!.id },
-    data: { coverUrl: url },
+    update: { coverUrl: url },
+    create: { userId: req.user!.id, displayName: req.user!.username, coverUrl: url },
   });
   res.json({ coverUrl: url, profile });
 });
@@ -422,7 +431,7 @@ router.post('/:userId/follow', requireAuth, async (req: AuthedRequest, res: Resp
     where: { followerId_followingId: { followerId: req.user!.id, followingId: targetId } },
   });
   if (existing) {
-    await prisma.follow.delete({ where: { id: existing.id } });
+    await prisma.follow.deleteMany({ where: { id: existing.id } });
     res.json({ status: 'unfollowed' });
     return;
   }
@@ -432,7 +441,7 @@ router.post('/:userId/follow', requireAuth, async (req: AuthedRequest, res: Resp
       where: { senderId_receiverId: { senderId: req.user!.id, receiverId: targetId } },
     });
     if (existingReq && existingReq.status === 'PENDING') {
-      await prisma.followRequest.delete({ where: { id: existingReq.id } });
+      await prisma.followRequest.deleteMany({ where: { id: existingReq.id } });
       res.json({ status: 'cancelled' });
       return;
     }

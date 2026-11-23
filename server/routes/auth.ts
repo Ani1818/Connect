@@ -370,6 +370,11 @@ router.post('/reset-password', authRateLimiter, async (req: Request, res: Respon
     res.status(400).json({ error: 'New password must be at least 8 characters.' });
     return;
   }
+  const targetUser = await prisma.user.findUnique({ where: { id: entry.userId } });
+  if (!targetUser) {
+    res.status(404).json({ error: 'Account no longer exists.' });
+    return;
+  }
   await prisma.user.update({
     where: { id: entry.userId },
     data: { passwordHash: hashPassword(String(newPassword)) },
@@ -391,13 +396,19 @@ router.get('/me', requireAuth, async (req: AuthedRequest, res: Response) => {
 
 router.post('/onboarding', requireAuth, async (req: AuthedRequest, res: Response) => {
   const { displayName, bio, location, followUserIds } = req.body || {};
-  await prisma.profile.update({
+  const onboardingPatch = {
+    ...(displayName ? { displayName: String(displayName).trim().slice(0, 60) } : {}),
+    ...(bio !== undefined ? { bio: String(bio).slice(0, 280) } : {}),
+    ...(location !== undefined ? { location: String(location).slice(0, 80) } : {}),
+    onboardingDone: true,
+  };
+  await prisma.profile.upsert({
     where: { userId: req.user!.id },
-    data: {
-      ...(displayName ? { displayName: String(displayName).trim().slice(0, 60) } : {}),
-      ...(bio !== undefined ? { bio: String(bio).slice(0, 280) } : {}),
-      ...(location !== undefined ? { location: String(location).slice(0, 80) } : {}),
-      onboardingDone: true,
+    update: onboardingPatch,
+    create: {
+      userId: req.user!.id,
+      displayName: String(displayName || req.user!.username).trim().slice(0, 60),
+      ...onboardingPatch,
     },
   });
   if (Array.isArray(followUserIds)) {
@@ -418,12 +429,17 @@ router.post('/onboarding', requireAuth, async (req: AuthedRequest, res: Response
 });
 
 router.post('/2fa/setup', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
+  if (!user) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
   const secret = generateTotpSecret();
   await prisma.user.update({
-    where: { id: req.user!.id },
+    where: { id: user.id },
     data: { twoFactorSecret: secret },
   });
-  const otpauthUrl = getOtpAuthUri(req.user!.username, secret);
+  const otpauthUrl = getOtpAuthUri(user.username, secret);
   const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
   res.json({ secret, otpauthUrl, qrDataUrl });
 });

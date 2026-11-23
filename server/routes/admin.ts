@@ -132,6 +132,11 @@ router.patch('/users/:userId', requireAuth, requireRole('ADMIN', 'MODERATOR'), a
       data.role = String(role);
     }
   }
+  const targetUser = await prisma.user.findUnique({ where: { id: targetId } });
+  if (!targetUser) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
   const updated = await prisma.user.update({ where: { id: targetId }, data });
   if (data.isSuspended === true) {
     await prisma.session.deleteMany({ where: { userId: targetId } });
@@ -162,13 +167,13 @@ router.patch('/reports/:reportId', requireAuth, requireRole('ADMIN', 'MODERATOR'
   }
   if (removeTargetContent) {
     if (report.targetType === 'POST') {
-      await prisma.post.delete({ where: { id: report.targetId } }).catch(() => {});
+      await prisma.post.deleteMany({ where: { id: report.targetId } });
     } else if (report.targetType === 'COMMENT') {
-      await prisma.comment.delete({ where: { id: report.targetId } }).catch(() => {});
+      await prisma.comment.deleteMany({ where: { id: report.targetId } });
     } else if (report.targetType === 'REEL') {
-      await prisma.reel.delete({ where: { id: report.targetId } }).catch(() => {});
+      await prisma.reel.deleteMany({ where: { id: report.targetId } });
     } else if (report.targetType === 'USER') {
-      await prisma.user.update({ where: { id: report.targetId }, data: { isSuspended: true } }).catch(() => {});
+      await prisma.user.updateMany({ where: { id: report.targetId }, data: { isSuspended: true } });
     }
   }
   const updated = await prisma.report.update({
@@ -210,8 +215,13 @@ router.post('/announcements', requireAuth, requireRole('ADMIN'), async (req: Aut
 });
 
 router.patch('/announcements/:id', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
+  const existing = await prisma.platformAnnouncement.findUnique({ where: { id: String(req.params.id) } });
+  if (!existing) {
+    res.status(404).json({ error: 'Announcement not found.' });
+    return;
+  }
   const ann = await prisma.platformAnnouncement.update({
-    where: { id: String(req.params.id) },
+    where: { id: existing.id },
     data: { isActive: Boolean(req.body?.isActive) },
   });
   res.json({ announcement: ann });

@@ -86,7 +86,7 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
     if (wasOffline) {
       const settings = await prisma.userSettings.findUnique({ where: { userId: user.id } });
       if (settings?.showOnlineStatus !== false) {
-        await prisma.user.update({ where: { id: user.id }, data: { isOnline: true, lastActiveAt: new Date() } }).catch(() => {});
+        await prisma.user.updateMany({ where: { id: user.id }, data: { isOnline: true, lastActiveAt: new Date() } }).catch(() => {});
         io.emit('presence:update', { userId: user.id, isOnline: true, lastActiveAt: new Date().toISOString() });
       }
     }
@@ -196,14 +196,14 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
 
     socket.on('call:accept', async ({ callId, conversationId }: { callId: string; conversationId: string }) => {
       if (!callId) return;
-      await prisma.callRecord.update({ where: { id: callId }, data: { status: 'ACTIVE' } }).catch(() => {});
+      await prisma.callRecord.updateMany({ where: { id: callId }, data: { status: 'ACTIVE' } }).catch(() => {});
       socket.to(`conv:${conversationId}`).emit('call:accepted', { callId, conversationId, userId: user.id, user });
     });
 
     socket.on('call:reject', async ({ callId, conversationId }: { callId: string; conversationId: string }) => {
       if (!callId) return;
       await prisma.callRecord
-        .update({ where: { id: callId }, data: { status: 'REJECTED', endedAt: new Date() } })
+        .updateMany({ where: { id: callId }, data: { status: 'REJECTED', endedAt: new Date() } })
         .catch(() => {});
       socket.to(`conv:${conversationId}`).emit('call:rejected', { callId, conversationId, userId: user.id });
     });
@@ -211,7 +211,7 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
     socket.on('call:end', async ({ callId, conversationId, durationSec }: { callId: string; conversationId: string; durationSec?: number }) => {
       if (!callId) return;
       await prisma.callRecord
-        .update({
+        .updateMany({
           where: { id: callId },
           data: { status: 'ENDED', endedAt: new Date(), durationSec: Math.max(0, Number(durationSec) || 0) },
         })
@@ -238,7 +238,7 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
         if (userSockets.size === 0) {
           onlineUsers.delete(user.id);
           await prisma.user
-            .update({ where: { id: user.id }, data: { isOnline: false, lastActiveAt: new Date() } })
+            .updateMany({ where: { id: user.id }, data: { isOnline: false, lastActiveAt: new Date() } })
             .catch(() => {});
           io.emit('presence:update', { userId: user.id, isOnline: false, lastActiveAt: new Date().toISOString() });
         }
