@@ -1,0 +1,396 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronUp,
+  Flag,
+  Heart,
+  MessageCircle,
+  Music2,
+  Plus,
+  Send,
+  Share2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { useRouter } from '../../context/RouterContext';
+import { apiFetch, formatRelativeTime, mediaUrl } from '../../lib/api';
+import { ReelItem } from '../../types';
+import { Avatar, GlassModal, VerifiedBadge } from '../ui/Primitives';
+
+export function ReelsView({
+  onReport,
+  onToast,
+}: {
+  onReport: (target: { type: 'REEL'; id: string; label: string }) => void;
+  onToast: (msg: string) => void;
+}) {
+  const { navigate } = useRouter();
+  const [reels, setReels] = useState<ReelItem[]>([]);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [muted, setMuted] = useState(true);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentText, setCommentText] = useState('');
+  const [uploadOpen, setUploadOpen] = useState(false);
+
+  // Upload state
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [caption, setCaption] = useState('');
+  const [audioTitle, setAudioTitle] = useState('Original Audio');
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(15);
+  const [busyUpload, setBusyUpload] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const loadReels = async () => {
+    try {
+      const data = await apiFetch<{ reels: ReelItem[] }>('/api/reels');
+      setReels(data.reels);
+    } catch {
+      // Ignore
+    }
+  };
+
+  useEffect(() => {
+    loadReels();
+  }, []);
+
+  const current = reels[activeIdx];
+
+  useEffect(() => {
+    if (!current) return;
+    apiFetch(`/api/reels/${current.id}/view`, { method: 'POST' }).catch(() => {});
+  }, [current?.id]);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate, activeIdx]);
+
+  const toggleLike = async () => {
+    if (!current) return;
+    try {
+      const res = await apiFetch<{ liked: boolean; likesCount: number }>(`/api/reels/${current.id}/like`, { method: 'POST' });
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === current.id ? { ...r, likedByMe: res.liked, counts: { ...r.counts, likes: res.likesCount } } : r
+        )
+      );
+    } catch {
+      // Ignore
+    }
+  };
+
+  const toggleSave = async () => {
+    if (!current) return;
+    try {
+      const res = await apiFetch<{ saved: boolean }>(`/api/reels/${current.id}/save`, { method: 'POST' });
+      setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, savedByMe: res.saved } : r)));
+      onToast(res.saved ? 'Reel saved.' : 'Removed from saved reels.');
+    } catch {
+      // Ignore
+    }
+  };
+
+  const shareReel = async () => {
+    if (!current) return;
+    await apiFetch(`/api/reels/${current.id}/share`, { method: 'POST' }).catch(() => {});
+    setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, sharesCount: r.sharesCount + 1 } : r)));
+    onToast('Reel link copied!');
+  };
+
+  const postComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!current || !commentText.trim()) return;
+    try {
+      const res = await apiFetch<{ comment: ReelItem['comments'][0] }>(`/api/reels/${current.id}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ content: commentText }),
+      });
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === current.id
+            ? { ...r, comments: [res.comment, ...r.comments], counts: { ...r.counts, comments: r.counts.comments + 1 } }
+            : r
+        )
+      );
+      setCommentText('');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Comment failed.');
+    }
+  };
+
+  const handleUploadReel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!videoFile) return;
+    setBusyUpload(true);
+    try {
+      const form = new FormData();
+      form.append('video', videoFile);
+      form.append('caption', caption);
+      form.append('audioTitle', audioTitle);
+      form.append('trimStartSec', String(trimStart));
+      form.append('trimEndSec', String(trimEnd));
+      const res = await apiFetch<{ reel: ReelItem }>('/api/reels', { method: 'POST', body: form });
+      setReels((prev) => [res.reel, ...prev]);
+      setActiveIdx(0);
+      setUploadOpen(false);
+      setVideoFile(null);
+      setCaption('');
+      onToast('Reel processed & published!');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to upload reel.');
+    } finally {
+      setBusyUpload(false);
+    }
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 py-6 space-y-5">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight">Reels</h1>
+          <p className="text-xs text-[var(--text-secondary)]">Short vertical videos stored and trimmed locally with FFmpeg.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setUploadOpen(true)}
+          className="px-4 py-2 rounded-xl clay-button text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4" /> Upload Reel
+        </button>
+      </div>
+
+      {!current ? (
+        <div className="clay-surface p-12 text-center space-y-3">
+          <p className="font-display font-bold text-lg">No reels published yet</p>
+          <button type="button" onClick={() => setUploadOpen(true)} className="px-5 py-2.5 rounded-xl clay-button text-sm font-semibold">
+            Upload First Reel
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col lg:flex-row items-center justify-center gap-6">
+          {/* Vertical Reel Player */}
+          <div className="relative w-full max-w-[380px] aspect-[9/16] rounded-3xl overflow-hidden bg-black clay-surface border border-[var(--border-hairline)]">
+            <video
+              ref={videoRef}
+              key={current.id}
+              src={mediaUrl(current.videoUrl)}
+              poster={current.coverUrl ? mediaUrl(current.coverUrl) : undefined}
+              autoPlay
+              loop
+              muted={muted}
+              playsInline
+              onClick={() => {
+                if (videoRef.current?.paused) videoRef.current.play();
+                else videoRef.current?.pause();
+              }}
+              className="w-full h-full object-cover cursor-pointer"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/30 pointer-events-none" />
+
+            {/* Top Player Controls */}
+            <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setPlaybackRate((r) => (r === 1 ? 1.25 : r === 1.25 ? 1.5 : r === 1.5 ? 2 : 1))}
+                className="px-2.5 py-1 rounded-lg glass-panel text-xs font-mono font-semibold text-white"
+              >
+                {playbackRate}x
+              </button>
+              <button
+                type="button"
+                onClick={() => setMuted((m) => !m)}
+                aria-label="Toggle audio"
+                className="w-9 h-9 rounded-full glass-panel text-white flex items-center justify-center"
+              >
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {/* Bottom Author & Caption */}
+            <div className="absolute bottom-4 left-4 right-16 text-white space-y-2">
+              <button
+                type="button"
+                onClick={() => navigate(`/profile/${current.author.username}`)}
+                className="flex items-center gap-2 text-left"
+              >
+                <Avatar src={current.author.avatarUrl} name={current.author.displayName} size="sm" />
+                <span className="font-semibold text-sm">@{current.author.username}</span>
+                {current.author.isVerified && <VerifiedBadge />}
+              </button>
+              <p className="text-xs leading-relaxed line-clamp-3">{current.caption}</p>
+              <div className="flex items-center gap-2 text-[11px] text-white/80">
+                <Music2 className="w-3.5 h-3.5" />
+                <span className="truncate">{current.audioTitle}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">{current.viewsCount} views</span>
+              </div>
+            </div>
+
+            {/* Right Action Rail */}
+            <div className="absolute bottom-4 right-3 flex flex-col items-center gap-3 text-white">
+              <button type="button" onClick={toggleLike} className="flex flex-col items-center gap-0.5">
+                <span className="w-10 h-10 rounded-full glass-panel flex items-center justify-center">
+                  <Heart className={`w-5 h-5 ${current.likedByMe ? 'fill-[#F3B8D8] text-[#F3B8D8]' : ''}`} />
+                </span>
+                <span className="font-mono text-[11px]">{current.counts.likes}</span>
+              </button>
+              <button type="button" onClick={() => setCommentsOpen((v) => !v)} className="flex flex-col items-center gap-0.5">
+                <span className="w-10 h-10 rounded-full glass-panel flex items-center justify-center">
+                  <MessageCircle className="w-5 h-5" />
+                </span>
+                <span className="font-mono text-[11px]">{current.counts.comments}</span>
+              </button>
+              <button type="button" onClick={toggleSave} className="flex flex-col items-center gap-0.5">
+                <span className="w-10 h-10 rounded-full glass-panel flex items-center justify-center">
+                  <Bookmark className={`w-5 h-5 ${current.savedByMe ? 'fill-[#B9A6FF] text-[#B9A6FF]' : ''}`} />
+                </span>
+              </button>
+              <button type="button" onClick={shareReel} className="flex flex-col items-center gap-0.5">
+                <span className="w-10 h-10 rounded-full glass-panel flex items-center justify-center">
+                  <Share2 className="w-5 h-5" />
+                </span>
+                <span className="font-mono text-[11px]">{current.sharesCount}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onReport({ type: 'REEL', id: current.id, label: `@${current.author.username}'s reel` })}
+                aria-label="Report reel"
+                className="w-10 h-10 rounded-full glass-panel flex items-center justify-center"
+              >
+                <Flag className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Reel Navigation & Comments Panel */}
+          <div className="w-full max-w-sm space-y-4">
+            <div className="flex items-center justify-between clay-surface p-3">
+              <button
+                type="button"
+                disabled={activeIdx === 0}
+                onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
+                className="px-3 py-2 rounded-xl clay-secondary text-xs font-semibold flex items-center gap-1 disabled:opacity-40"
+              >
+                <ChevronUp className="w-4 h-4" /> Previous
+              </button>
+              <span className="font-mono text-xs text-[var(--text-secondary)]">
+                {activeIdx + 1} / {reels.length}
+              </span>
+              <button
+                type="button"
+                disabled={activeIdx >= reels.length - 1}
+                onClick={() => setActiveIdx((i) => Math.min(reels.length - 1, i + 1))}
+                className="px-3 py-2 rounded-xl clay-secondary text-xs font-semibold flex items-center gap-1 disabled:opacity-40"
+              >
+                Next <ChevronDown className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className={`clay-surface p-4 space-y-3 ${commentsOpen ? 'block' : 'hidden lg:block'}`}>
+              <h2 className="font-display text-sm font-bold">Comments ({current.counts.comments})</h2>
+              <form onSubmit={postComment} className="flex gap-2">
+                <input
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder="Add a comment..."
+                  className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
+                />
+                <button type="submit" className="px-3 py-2 rounded-xl clay-button">
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+              <div className="space-y-2.5 max-h-72 overflow-y-auto">
+                {current.comments.length === 0 ? (
+                  <p className="text-xs text-[var(--text-secondary)]">No comments yet.</p>
+                ) : (
+                  current.comments.map((c) => (
+                    <div key={c.id} className="flex items-start gap-2 text-xs">
+                      <Avatar src={c.author.profile?.avatarUrl} name={c.author.profile?.displayName || c.author.username} size="xs" />
+                      <div>
+                        <span className="font-semibold">@{c.author.username}</span>{' '}
+                        <span className="text-[var(--text-secondary)] font-mono">{formatRelativeTime(c.createdAt)}</span>
+                        <p className="mt-0.5">{c.content}</p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upload Reel Modal */}
+      <GlassModal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload & Trim Reel">
+        <form onSubmit={handleUploadReel} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Video File (MP4 / WebM / MOV)</label>
+            <input
+              type="file"
+              required
+              accept="video/*"
+              onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
+              className="w-full text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">Caption & Hashtags</label>
+            <textarea
+              rows={2}
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              placeholder="Behind the scenes #studio #design"
+              className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">Audio Credit</label>
+            <input
+              type="text"
+              value={audioTitle}
+              onChange={(e) => setAudioTitle(e.target.value)}
+              className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold mb-1">Trim Start (sec)</label>
+              <input
+                type="number"
+                min={0}
+                value={trimStart}
+                onChange={(e) => setTrimStart(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] font-mono text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Trim End (sec)</label>
+              <input
+                type="number"
+                min={2}
+                max={90}
+                value={trimEnd}
+                onChange={(e) => setTrimEnd(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] font-mono text-xs"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" onClick={() => setUploadOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={busyUpload || !videoFile} className="px-4 py-2 rounded-xl text-sm font-semibold clay-button">
+              {busyUpload ? 'Processing Video...' : 'Publish Reel'}
+            </button>
+          </div>
+        </form>
+      </GlassModal>
+    </div>
+  );
+}

@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-connect}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-connect_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-connect}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-connect}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  connect:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL:-postgresql://connect:connect_change_me@postgres:5432/connect}
+      SESSION_SECRET: ${SESSION_SECRET}
+      ADMIN_PASSCODE: ${ADMIN_PASSCODE:-}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+    volumes:
+      - ./storage:/app/storage
+      - ./database:/app/database
+      - ./backups:/app/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -1,0 +1,198 @@
+import crypto from 'crypto';
+import path from 'path';
+import { prisma } from './db.js';
+
+const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+
+export function getSessionSecret(): string {
+  return process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
+    ? process.env.SESSION_SECRET.trim()
+    : FALLBACK_SECRET;
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  const parts = stored.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function generateSessionToken(): string {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+export function hashToken(token: string): string {
+  return crypto.createHmac('sha256', getSessionSecret()).update(token).digest('hex');
+}
+
+export function signMediaAccessToken(userId: string | null, category: string, filename: string): string {
+  const exp = Date.now() + 1000 * 60 * 60; // 1 hour
+  const payload = `${userId || 'anon'}:${category}:${filename}:${exp}`;
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
+  return Buffer.from(`${payload}:${sig}`).toString('base64url');
+}
+
+export function sanitizeExternalUrl(url: string): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed.startsWith('http://') || trimmed.startsWith('https://') ? trimmed : `https://${trimmed}`);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+// RFC 6238 TOTP Implementation using Node built-in crypto
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+export function generateTotpSecret(bytesLength = 20): string {
+  const bytes = crypto.randomBytes(bytesLength);
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (let i = 0; i < bytes.length; i++) {
+    value = (value << 8) | bytes[i];
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return output;
+}
+
+function base32ToBuffer(base32: string): Buffer {
+  const clean = base32.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+export function computeTotpCode(secret: string, stepOffset = 0): string {
+  const key = base32ToBuffer(secret);
+  const counter = Math.floor(Date.now() / 1000 / 30) + stepOffset;
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  buf.writeUInt32BE(counter >>> 0, 4);
+  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return (code % 1000000).toString().padStart(6, '0');
+}
+
+export function verifyTotpCode(secret: string, candidate: string): boolean {
+  const normalized = candidate.replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(normalized)) return false;
+  for (const offset of [-1, 0, 1]) {
+    const expected = computeTotpCode(secret, offset);
+    if (crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(normalized))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getOtpAuthUri(username: string, secret: string): string {
+  const label = encodeURIComponent(`CONNECT:${username}`);
+  return `otpauth://totp/${label}?secret=${secret}&issuer=CONNECT&algorithm=SHA1&digits=6&period=30`;
+}
+
+export const STORAGE_CATEGORIES = [
+  'profiles',
+  'posts',
+  'stories',
+  'reels',
+  'messages',
+  'documents',
+  'voice-notes',
+] as const;
+
+export type StorageCategory = (typeof STORAGE_CATEGORIES)[number];
+
+export const STORAGE_ROOT = path.resolve(process.cwd(), 'storage');
+export const DATABASE_ROOT = path.resolve(process.cwd(), 'database');
+export const BACKUPS_ROOT = path.resolve(process.cwd(), 'backups');
+
+export function resolveSafeStoragePath(category: string, filename: string): string | null {
+  if (!STORAGE_CATEGORIES.includes(category as StorageCategory)) {
+    return null;
+  }
+  const safeName = path.basename(filename);
+  if (!safeName || safeName !== filename || safeName.startsWith('.')) {
+    return null;
+  }
+  const categoryDir = path.resolve(STORAGE_ROOT, category);
+  const resolved = path.resolve(categoryDir, safeName);
+  if (!resolved.startsWith(categoryDir + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+export function resolveSafeBackupPath(filename: string): string | null {
+  const safeName = path.basename(filename);
+  if (!safeName || safeName !== filename || !safeName.endsWith('.zip')) {
+    return null;
+  }
+  const resolved = path.resolve(BACKUPS_ROOT, safeName);
+  if (!resolved.startsWith(BACKUPS_ROOT + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+export async function logAudit(
+  actorId: string | null,
+  action: string,
+  targetType: string,
+  targetId: string,
+  metadata: Record<string, unknown> = {},
+  ipAddress = '127.0.0.1'
+): Promise<void> {
+  try {
+    await prisma.auditLog.create({
+      data: {
+        actorId,
+        action,
+        targetType,
+        targetId,
+        metadataJson: JSON.stringify(metadata),
+        ipAddress,
+      },
+    });
+  } catch {
+    // Audit logging should not crash primary user flows if DB is resetting
+  }
+}

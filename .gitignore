@@ -1,0 +1,15 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+database/*.db
+database/*.db-journal
+database/*.db-wal
+storage/**/*
+!storage/**/.gitkeep
+backups/**/*
+!backups/.gitkeep

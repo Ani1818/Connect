@@ -1,0 +1,6 @@
+{
+  "name": "CONNECT",
+  "description": "One platform. Every connection. Unified social networking, real-time messaging, short videos, communities, and calling with local data ownership.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,120 @@
+import { NextFunction, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
+import { prisma } from './db.js';
+import { hashToken } from './security.js';
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  email: string | null;
+  role: string;
+  isVerified: boolean;
+  isSuspended: boolean;
+  isDeactivated: boolean;
+  sessionId: string;
+}
+
+export interface AuthedRequest extends Request {
+  user?: AuthUser;
+}
+
+async function resolveSessionFromToken(rawToken: string): Promise<AuthUser | null> {
+  if (!rawToken) return null;
+  const tokenHash = hashToken(rawToken);
+  const session = await prisma.session.findUnique({
+    where: { tokenHash },
+    include: { user: true },
+  });
+  if (!session || session.expiresAt < new Date()) {
+    return null;
+  }
+  if (session.user.isSuspended || session.user.isDeactivated) {
+    return null;
+  }
+  // Update lastUsedAt asynchronously without blocking
+  prisma.session
+    .update({ where: { id: session.id }, data: { lastUsedAt: new Date() } })
+    .catch(() => {});
+  prisma.user
+    .update({ where: { id: session.user.id }, data: { lastActiveAt: new Date() } })
+    .catch(() => {});
+
+  return {
+    id: session.user.id,
+    username: session.user.username,
+    email: session.user.email,
+    role: session.user.role,
+    isVerified: session.user.isVerified,
+    isSuspended: session.user.isSuspended,
+    isDeactivated: session.user.isDeactivated,
+    sessionId: session.id,
+  };
+}
+
+export async function optionalAuth(req: AuthedRequest, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization;
+    const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const token = bearer || queryToken;
+    if (token) {
+      const user = await resolveSessionFromToken(token);
+      if (user) {
+        req.user = user;
+      }
+    }
+  } catch {
+    // Ignore invalid optional auth
+  }
+  next();
+}
+
+export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const user = await resolveSessionFromToken(token);
+    if (!user) {
+      res.status(401).json({ error: 'Session expired or invalid.' });
+      return;
+    }
+    req.user = user;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Authentication failed.' });
+  }
+}
+
+export function requireRole(...allowedRoles: string[]) {
+  return (req: AuthedRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!allowedRoles.includes(req.user.role)) {
+      res.status(403).json({ error: 'Insufficient permissions for this action.' });
+      return;
+    }
+    next();
+  };
+}
+
+export const authRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 45,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many authentication attempts. Please wait a minute.' },
+});
+
+export const apiRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Rate limit exceeded. Please slow down.' },
+});
