@@ -1,12 +1,13 @@
 import crypto from 'crypto';
 import { Router, Response } from 'express';
 import { prisma } from '../db.js';
-import { AuthedRequest, optionalAuth, requireAuth } from '../middleware.js';
+import { asyncHandler, AuthedRequest, optionalAuth, PUBLIC_USER_SELECT, requireAuth } from '../middleware.js';
 import { getIO } from '../realtime.js';
+import { safeJsonParse } from '../security.js';
 
 const router = Router();
 
-router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/', optionalAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const q = String(req.query.q || '').trim();
   const viewerId = req.user?.id;
   const communities = await prisma.community.findMany({
@@ -32,9 +33,9 @@ router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
       myRole: Array.isArray(c.members) && c.members[0] ? c.members[0].role : null,
     })),
   });
-});
+}));
 
-router.post('/', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const { name, description = '', rules = '', isPublic = true } = req.body || {};
   if (!name || String(name).trim().length < 2) {
     res.status(400).json({ error: 'Community name must be at least 2 characters.' });
@@ -70,9 +71,9 @@ router.post('/', requireAuth, async (req: AuthedRequest, res: Response) => {
   });
 
   res.status(201).json({ community });
-});
+}));
 
-router.get('/:id', optionalAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/:id', optionalAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const id = String(req.params.id);
   const viewerId = req.user?.id;
   const community = await prisma.community.findUnique({
@@ -80,7 +81,7 @@ router.get('/:id', optionalAuth, async (req: AuthedRequest, res: Response) => {
     include: {
       channels: { orderBy: { position: 'asc' } },
       members: {
-        include: { user: { include: { profile: true } } },
+        include: { user: { select: PUBLIC_USER_SELECT } },
         orderBy: { joinedAt: 'asc' },
       },
       events: { orderBy: { startsAt: 'asc' } },
@@ -102,9 +103,9 @@ router.get('/:id', optionalAuth, async (req: AuthedRequest, res: Response) => {
       myRole: myMembership?.role || null,
     },
   });
-});
+}));
 
-router.post('/join/:inviteCode', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/join/:inviteCode', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const community = await prisma.community.findUnique({ where: { inviteCode: String(req.params.inviteCode) } });
   if (!community) {
     res.status(404).json({ error: 'Invalid invite code.' });
@@ -116,9 +117,9 @@ router.post('/join/:inviteCode', requireAuth, async (req: AuthedRequest, res: Re
     create: { communityId: community.id, userId: req.user!.id, role: 'MEMBER' },
   });
   res.json({ communityId: community.id });
-});
+}));
 
-router.post('/:id/join', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:id/join', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const communityId = String(req.params.id);
   const community = await prisma.community.findUnique({ where: { id: communityId } });
   if (!community || !community.isPublic) {
@@ -131,9 +132,9 @@ router.post('/:id/join', requireAuth, async (req: AuthedRequest, res: Response) 
     create: { communityId, userId: req.user!.id, role: 'MEMBER' },
   });
   res.json({ joined: true });
-});
+}));
 
-router.post('/:id/leave', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:id/leave', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const communityId = String(req.params.id);
   const community = await prisma.community.findUnique({ where: { id: communityId } });
   if (community?.ownerId === req.user!.id) {
@@ -142,9 +143,9 @@ router.post('/:id/leave', requireAuth, async (req: AuthedRequest, res: Response)
   }
   await prisma.communityMember.deleteMany({ where: { communityId, userId: req.user!.id } });
   res.json({ joined: false });
-});
+}));
 
-router.post('/:id/channels', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:id/channels', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const communityId = String(req.params.id);
   const member = await prisma.communityMember.findUnique({
     where: { communityId_userId: { communityId, userId: req.user!.id } },
@@ -170,9 +171,9 @@ router.post('/:id/channels', requireAuth, async (req: AuthedRequest, res: Respon
     },
   });
   res.status(201).json({ channel });
-});
+}));
 
-router.get('/channels/:channelId/messages', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/channels/:channelId/messages', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const channelId = String(req.params.channelId);
   const channel = await prisma.channel.findUnique({ where: { id: channelId }, include: { community: true } });
   if (!channel) {
@@ -188,14 +189,14 @@ router.get('/channels/:channelId/messages', requireAuth, async (req: AuthedReque
   }
   const messages = await prisma.channelMessage.findMany({
     where: { channelId },
-    include: { author: { include: { profile: true } } },
+    include: { author: { select: PUBLIC_USER_SELECT } },
     orderBy: { createdAt: 'asc' },
     take: 100,
   });
   res.json({ messages });
-});
+}));
 
-router.post('/channels/:channelId/messages', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/channels/:channelId/messages', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const channelId = String(req.params.channelId);
   const channel = await prisma.channel.findUnique({ where: { id: channelId } });
   if (!channel) {
@@ -235,13 +236,13 @@ router.post('/channels/:channelId/messages', requireAuth, async (req: AuthedRequ
       content: String(content).slice(0, 2000),
       pollJson,
     },
-    include: { author: { include: { profile: true } } },
+    include: { author: { select: PUBLIC_USER_SELECT } },
   });
   getIO()?.to(`channel:${channelId}`).emit('channel:message', { channelId, message });
   res.status(201).json({ message });
-});
+}));
 
-router.post('/channel-messages/:msgId/pin', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/channel-messages/:msgId/pin', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const msg = await prisma.channelMessage.findUnique({
     where: { id: String(req.params.msgId) },
     include: { channel: true },
@@ -259,19 +260,33 @@ router.post('/channel-messages/:msgId/pin', requireAuth, async (req: AuthedReque
   }
   const updated = await prisma.channelMessage.update({ where: { id: msg.id }, data: { isPinned: !msg.isPinned } });
   res.json({ isPinned: updated.isPinned });
-});
+}));
 
-router.post('/channel-messages/:msgId/vote', requireAuth, async (req: AuthedRequest, res: Response) => {
-  const msg = await prisma.channelMessage.findUnique({ where: { id: String(req.params.msgId) } });
+router.post('/channel-messages/:msgId/vote', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const msg = await prisma.channelMessage.findUnique({
+    where: { id: String(req.params.msgId) },
+    include: { channel: true },
+  });
   if (!msg || !msg.pollJson) {
     res.status(404).json({ error: 'Poll not found.' });
     return;
   }
+  const member = await prisma.communityMember.findUnique({
+    where: { communityId_userId: { communityId: msg.channel.communityId, userId: req.user!.id } },
+  });
+  if (!member) {
+    res.status(403).json({ error: 'Join the community to vote on channel polls.' });
+    return;
+  }
   const optionId = String(req.body?.optionId || '');
-  const poll = JSON.parse(msg.pollJson) as {
+  const poll = safeJsonParse<{
     question: string;
     options: { id: string; label: string; voterIds: string[] }[];
-  };
+  } | null>(msg.pollJson, null);
+  if (!poll || !Array.isArray(poll.options)) {
+    res.status(400).json({ error: 'Malformed poll data.' });
+    return;
+  }
   poll.options = poll.options.map((opt) => {
     const clean = opt.voterIds.filter((uid) => uid !== req.user!.id);
     return opt.id === optionId ? { ...opt, voterIds: [...clean, req.user!.id] } : { ...opt, voterIds: clean };
@@ -279,12 +294,12 @@ router.post('/channel-messages/:msgId/vote', requireAuth, async (req: AuthedRequ
   const updated = await prisma.channelMessage.update({
     where: { id: msg.id },
     data: { pollJson: JSON.stringify(poll) },
-    include: { author: { include: { profile: true } } },
+    include: { author: { select: PUBLIC_USER_SELECT } },
   });
   res.json({ message: updated });
-});
+}));
 
-router.post('/:id/events', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:id/events', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const communityId = String(req.params.id);
   const member = await prisma.communityMember.findUnique({
     where: { communityId_userId: { communityId, userId: req.user!.id } },
@@ -298,36 +313,48 @@ router.post('/:id/events', requireAuth, async (req: AuthedRequest, res: Response
     res.status(400).json({ error: 'Event title required.' });
     return;
   }
+  const parsedDate = startsAt ? new Date(String(startsAt)) : new Date(Date.now() + 86400000);
+  if (Number.isNaN(parsedDate.getTime())) {
+    res.status(400).json({ error: 'Invalid event date.' });
+    return;
+  }
   const event = await prisma.communityEvent.create({
     data: {
       communityId,
       creatorId: req.user!.id,
       title: String(title).slice(0, 120),
       description: String(description).slice(0, 500),
-      startsAt: startsAt ? new Date(String(startsAt)) : new Date(Date.now() + 86400000),
+      startsAt: parsedDate,
       location: String(location).slice(0, 100),
       rsvpUserIdsJson: JSON.stringify([req.user!.id]),
     },
   });
   res.status(201).json({ event });
-});
+}));
 
-router.post('/events/:eventId/rsvp', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/events/:eventId/rsvp', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const ev = await prisma.communityEvent.findUnique({ where: { id: String(req.params.eventId) } });
   if (!ev) {
     res.status(404).json({ error: 'Event not found.' });
     return;
   }
-  const list: string[] = JSON.parse(ev.rsvpUserIdsJson || '[]');
+  const member = await prisma.communityMember.findUnique({
+    where: { communityId_userId: { communityId: ev.communityId, userId: req.user!.id } },
+  });
+  if (!member) {
+    res.status(403).json({ error: 'Join the community to RSVP to events.' });
+    return;
+  }
+  const list = safeJsonParse<string[]>(ev.rsvpUserIdsJson, []);
   const next = list.includes(req.user!.id) ? list.filter((id) => id !== req.user!.id) : [...list, req.user!.id];
   const updated = await prisma.communityEvent.update({
     where: { id: ev.id },
     data: { rsvpUserIdsJson: JSON.stringify(next) },
   });
   res.json({ event: updated });
-});
+}));
 
-router.patch('/:id/members/:targetUserId/role', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.patch('/:id/members/:targetUserId/role', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const communityId = String(req.params.id);
   const myMembership = await prisma.communityMember.findUnique({
     where: { communityId_userId: { communityId, userId: req.user!.id } },
@@ -342,6 +369,6 @@ router.patch('/:id/members/:targetUserId/role', requireAuth, async (req: AuthedR
     data: { role: nextRole },
   });
   res.json({ ok: true });
-});
+}));
 
 export default router;

@@ -1,25 +1,87 @@
-import React, { useState } from 'react';
-import { AdminDashboardView } from './components/admin/AdminDashboardView';
+import React, { Component, Suspense, lazy, useState } from 'react';
 import { AuthPages, OnboardingWizard } from './components/auth/AuthPages';
 import { CallOverlay } from './components/calls/CallOverlay';
-import { CommunitiesView } from './components/communities/CommunitiesView';
-import { CreatorStudioView } from './components/creator/CreatorStudioView';
 import { ExploreView } from './components/explore/ExploreView';
 import { HomeFeed } from './components/feed/HomeFeed';
 import { PostComposer } from './components/feed/PostComposer';
 import { AppShell } from './components/layout/AppShell';
-import { LiveStreamsView } from './components/live/LiveStreamsView';
 import { MessengerView } from './components/messages/MessengerView';
 import { NotificationsView } from './components/notifications/NotificationsView';
 import { ProfileView } from './components/profile/ProfileView';
 import { ReelsView } from './components/reels/ReelsView';
-import { SettingsView } from './components/settings/SettingsView';
-import { DevTestingDashboard } from './components/testing/DevTestingDashboard';
 import { ReportModal } from './components/ui/Primitives';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { SocketProvider } from './context/SocketContext';
 import { ThemeProvider } from './context/ThemeContext';
+
+const AdminDashboardView = lazy(() =>
+  import('./components/admin/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
+);
+const CreatorStudioView = lazy(() =>
+  import('./components/creator/CreatorStudioView').then((m) => ({ default: m.CreatorStudioView }))
+);
+const CommunitiesView = lazy(() =>
+  import('./components/communities/CommunitiesView').then((m) => ({ default: m.CommunitiesView }))
+);
+const LiveStreamsView = lazy(() =>
+  import('./components/live/LiveStreamsView').then((m) => ({ default: m.LiveStreamsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class ErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error?.message || 'An unexpected UI error occurred.' };
+  }
+
+  componentDidCatch(error: Error) {
+    if (import.meta.env.DEV) {
+      console.error('CONNECT ErrorBoundary caught error:', error);
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-6">
+          <div className="clay-surface max-w-md w-full p-6 text-center space-y-4">
+            <h1 className="font-display text-xl font-bold">Something went wrong</h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {import.meta.env.DEV
+                ? this.state.message
+                : 'CONNECT encountered a rendering error. Reload the page to continue.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl clay-button text-xs font-semibold"
+            >
+              Reload Application
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function ViewFallback() {
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-10">
+      <div className="clay-surface p-6 text-center text-xs text-[var(--text-secondary)]">Loading view...</div>
+    </div>
+  );
+}
 
 function AppContent() {
   const { user, loading } = useAuth();
@@ -40,19 +102,6 @@ function AppContent() {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3400);
   };
-
-  if (import.meta.env.DEV && pathname.startsWith('/dev/testing') && !user) {
-    return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-        <DevTestingDashboard onToast={showToast} />
-        {toast && (
-          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl clay-surface text-xs font-semibold shadow-xl">
-            {toast}
-          </div>
-        )}
-      </div>
-    );
-  }
 
   if (loading && !user) {
     return (
@@ -80,8 +129,7 @@ function AppContent() {
     pathname.startsWith('/messages') ||
     pathname.startsWith('/communities') ||
     pathname.startsWith('/creator') ||
-    pathname.startsWith('/admin') ||
-    pathname.startsWith('/dev/testing');
+    pathname.startsWith('/admin');
 
   const renderPage = () => {
     if (pathname === '/login' || pathname === '/register' || pathname === '/') {
@@ -106,25 +154,42 @@ function AppContent() {
     if (pathname.startsWith('/communities')) {
       const parts = pathname.split('/').filter(Boolean);
       const commId = parts[1];
-      return <CommunitiesView selectedId={commId} onToast={showToast} />;
+      return (
+        <Suspense fallback={<ViewFallback />}>
+          <CommunitiesView selectedId={commId} onToast={showToast} />
+        </Suspense>
+      );
     }
     if (pathname.startsWith('/live')) {
-      return <LiveStreamsView onToast={showToast} />;
+      return (
+        <Suspense fallback={<ViewFallback />}>
+          <LiveStreamsView onToast={showToast} />
+        </Suspense>
+      );
     }
     if (pathname.startsWith('/notifications')) {
       return <NotificationsView onToast={showToast} />;
     }
     if (pathname.startsWith('/creator')) {
-      return <CreatorStudioView onToast={showToast} />;
+      return (
+        <Suspense fallback={<ViewFallback />}>
+          <CreatorStudioView onToast={showToast} />
+        </Suspense>
+      );
     }
     if (pathname.startsWith('/settings')) {
-      return <SettingsView onToast={showToast} />;
+      return (
+        <Suspense fallback={<ViewFallback />}>
+          <SettingsView onToast={showToast} />
+        </Suspense>
+      );
     }
     if (pathname.startsWith('/admin')) {
-      return <AdminDashboardView onToast={showToast} />;
-    }
-    if (import.meta.env.DEV && pathname.startsWith('/dev/testing')) {
-      return <DevTestingDashboard onToast={showToast} />;
+      return (
+        <Suspense fallback={<ViewFallback />}>
+          <AdminDashboardView onToast={showToast} />
+        </Suspense>
+      );
     }
     if (pathname.startsWith('/profile/')) {
       const uname = pathname.slice('/profile/'.length).split('/')[0];
@@ -133,7 +198,11 @@ function AppContent() {
     return (
       <div className="max-w-xl mx-auto px-4 py-12 text-center clay-surface mt-8 space-y-3">
         <p className="font-display text-lg font-bold">Page not found</p>
-        <button type="button" onClick={() => navigate('/')} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="px-4 py-2 rounded-xl clay-button text-xs font-semibold"
+        >
           Return Home
         </button>
       </div>
@@ -166,14 +235,16 @@ function AppContent() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <RouterProvider>
-        <AuthProvider>
-          <SocketProvider>
-            <AppContent />
-          </SocketProvider>
-        </AuthProvider>
-      </RouterProvider>
-    </ThemeProvider>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <RouterProvider>
+          <AuthProvider>
+            <SocketProvider>
+              <AppContent />
+            </SocketProvider>
+          </AuthProvider>
+        </RouterProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }

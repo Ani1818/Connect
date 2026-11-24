@@ -3,6 +3,7 @@ import { Download, KeyRound, Laptop, LogOut, Shield, Trash2 } from 'lucide-react
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { apiFetch } from '../../lib/api';
+import { GlassModal } from '../ui/Primitives';
 
 export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
   const { user, refreshUser, logoutAll } = useAuth();
@@ -26,18 +27,19 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
   const [disablePass, setDisablePass] = useState('');
   const [verifyCode, setVerifyCode] = useState('');
   const [verifyPending, setVerifyPending] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'deactivate' | 'delete' | null>(null);
 
   const loadExtra = async () => {
-    const [sRes, safetyRes] = await Promise.all([
-      apiFetch<{ sessions: any[] }>('/api/auth/sessions').catch(() => ({ sessions: [] })),
-      apiFetch<{ blocked: any[]; muted: any[]; restricted: any[] }>('/api/users/me/safety-lists').catch(() => ({
-        blocked: [],
-        muted: [],
-        restricted: [],
-      })),
-    ]);
-    setSessions(sRes.sessions);
-    setSafetyLists(safetyRes);
+    try {
+      const [sRes, safetyRes] = await Promise.all([
+        apiFetch<{ sessions: any[] }>('/api/auth/sessions'),
+        apiFetch<{ blocked: any[]; muted: any[]; restricted: any[] }>('/api/users/me/safety-lists'),
+      ]);
+      setSessions(sRes.sessions || []);
+      setSafetyLists(safetyRes);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to load security sessions.');
+    }
   };
 
   useEffect(() => {
@@ -77,9 +79,13 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
   };
 
   const start2FA = async () => {
-    const res = await apiFetch<{ secret: string; qrDataUrl: string }>('/api/auth/2fa/setup', { method: 'POST' });
-    setTwoFaSecret(res.secret);
-    setTwoFaQr(res.qrDataUrl);
+    try {
+      const res = await apiFetch<{ secret: string; qrDataUrl: string }>('/api/auth/2fa/setup', { method: 'POST' });
+      setTwoFaSecret(res.secret);
+      setTwoFaQr(res.qrDataUrl);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to start 2FA setup.');
+    }
   };
 
   const verify2FA = async (e: React.FormEvent) => {
@@ -143,37 +149,55 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
   };
 
   const revokeSession = async (id: string) => {
-    await apiFetch(`/api/auth/sessions/${id}`, { method: 'DELETE' });
-    setSessions((prev) => prev.filter((s) => s.id !== id));
-    onToast('Session revoked.');
+    try {
+      await apiFetch(`/api/auth/sessions/${id}`, { method: 'DELETE' });
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      onToast('Session revoked.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to revoke session.');
+    }
   };
 
   const unblockUser = async (id: string) => {
-    await apiFetch(`/api/users/${id}/block`, { method: 'DELETE' });
-    loadExtra();
-    onToast('User unblocked.');
+    try {
+      await apiFetch(`/api/users/${id}/block`, { method: 'DELETE' });
+      loadExtra();
+      onToast('User unblocked.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to unblock user.');
+    }
   };
 
   const exportData = async () => {
-    const data = await apiFetch<any>('/api/users/me/export');
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `connect-${user.username}-export.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    onToast('Personal archive downloaded.');
+    try {
+      const data = await apiFetch<any>('/api/users/me/export');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `connect-${user.username}-export.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onToast('Personal archive downloaded.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to export archive.');
+    }
   };
 
-  const deactivateAccount = async () => {
-    await apiFetch('/api/users/me/deactivate', { method: 'POST' });
-    await logoutAll();
-  };
-
-  const deleteAccount = async () => {
-    await apiFetch('/api/users/me/account', { method: 'DELETE' });
-    await logoutAll();
+  const confirmLifecycleAction = async () => {
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (!action) return;
+    try {
+      if (action === 'deactivate') {
+        await apiFetch('/api/users/me/deactivate', { method: 'POST' });
+      } else {
+        await apiFetch('/api/users/me/account', { method: 'DELETE' });
+      }
+      await logoutAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Account action failed.');
+    }
   };
 
   return (
@@ -374,10 +398,10 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
           <input
             type="password"
             required
-            minLength={8}
+            minLength={10}
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="New password (8+ chars)"
+            placeholder="New strong password (10+ chars)"
             className="px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
           />
           <button type="submit" className="px-4 py-2 rounded-xl clay-button text-xs font-semibold">
@@ -440,14 +464,48 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
           <Download className="w-4 h-4 text-[#8CCBFF]" /> Export My Data (JSON)
         </button>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={deactivateAccount} className="px-4 py-2 rounded-xl clay-secondary text-xs font-semibold text-amber-400">
+          <button
+            type="button"
+            onClick={() => setConfirmAction('deactivate')}
+            className="px-4 py-2 rounded-xl clay-secondary text-xs font-semibold text-amber-400"
+          >
             Deactivate Account
           </button>
-          <button type="button" onClick={deleteAccount} className="px-4 py-2 rounded-xl bg-rose-600/20 text-rose-400 text-xs font-semibold flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setConfirmAction('delete')}
+            className="px-4 py-2 rounded-xl bg-rose-600/20 text-rose-400 text-xs font-semibold flex items-center gap-1.5"
+          >
             <Trash2 className="w-3.5 h-3.5" /> Delete Account
           </button>
         </div>
       </section>
+
+      <GlassModal
+        open={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        title={confirmAction === 'delete' ? 'Permanently Delete Account?' : 'Deactivate Account?'}
+      >
+        <div className="space-y-4 text-xs">
+          <p className="text-[var(--text-secondary)] leading-relaxed">
+            {confirmAction === 'delete'
+              ? 'This permanently removes your account, profile, sessions, and owned content. This action cannot be undone.'
+              : 'Your account will be deactivated and signed out across all devices until reactivated by support or an administrator.'}
+          </p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setConfirmAction(null)} className="px-4 py-2 rounded-xl clay-secondary font-semibold">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmLifecycleAction}
+              className="px-4 py-2 rounded-xl bg-rose-600 text-white font-semibold"
+            >
+              {confirmAction === 'delete' ? 'Delete Permanently' : 'Confirm Deactivation'}
+            </button>
+          </div>
+        </div>
+      </GlassModal>
     </div>
   );
 }

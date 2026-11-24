@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
-import { apiFetch, formatRelativeTime, mediaUrl } from '../../lib/api';
+import { apiFetch, formatRelativeTime, mediaUrl, safeJsonParse } from '../../lib/api';
 import { CommentItem, PostItem } from '../../types';
 import { Avatar, GlassModal, VerifiedBadge } from '../ui/Primitives';
 
@@ -62,8 +62,9 @@ export function PostCard({
     try {
       const res = await apiFetch<{ liked: boolean; likesCount: number }>(`/api/posts/${post.id}/like`, { method: 'POST' });
       onUpdated({ ...post, likedByMe: res.liked, counts: { ...post.counts, likes: res.likesCount } });
-    } catch {
+    } catch (err) {
       onUpdated({ ...post, likedByMe: prevLiked, counts: { ...post.counts, likes: prevCount } });
+      onToast(err instanceof Error ? err.message : 'Failed to update like.');
     }
   };
 
@@ -141,8 +142,8 @@ export function PostCard({
           replies: c.replies ? updateList(c.replies) : [],
         }));
       onUpdated({ ...post, comments: updateList(post.comments) });
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to react to comment.');
     }
   };
 
@@ -486,7 +487,7 @@ export function PostCard({
           ) : (
             <div className="space-y-3">
               {post.comments.map((c) => {
-                const reactions = JSON.parse(c.reactionsJson || '{}') as Record<string, string[]>;
+                const reactions = safeJsonParse<Record<string, string[]>>(c.reactionsJson, {});
                 return (
                   <div key={c.id} className="space-y-2">
                     <div className="flex items-start gap-2.5">

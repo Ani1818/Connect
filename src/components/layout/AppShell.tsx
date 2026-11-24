@@ -4,7 +4,6 @@ import {
   Bell,
   Compass,
   Film,
-  FlaskConical,
   Home,
   LogOut,
   Menu,
@@ -65,16 +64,28 @@ export function AppShell({
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const [railError, setRailError] = useState<string | null>(null);
+
   useEffect(() => {
-    apiFetch<{ users: SuggestedUser[] }>('/api/users/suggestions')
-      .then((d) => setSuggestions(d.users.slice(0, 4)))
-      .catch(() => {});
-    apiFetch<{ hashtags: TrendingTag[] }>('/api/explore')
-      .then((d) => setTrendingTags(d.hashtags.slice(0, 6)))
-      .catch(() => {});
-    apiFetch<{ announcements: Announcement[] }>('/api/admin/announcements/active')
-      .then((d) => setAnnouncements(d.announcements))
-      .catch(() => {});
+    let active = true;
+    Promise.allSettled([
+      apiFetch<{ users: SuggestedUser[] }>('/api/users/suggestions'),
+      apiFetch<{ hashtags: TrendingTag[] }>('/api/explore'),
+      apiFetch<{ announcements: Announcement[] }>('/api/admin/announcements/active'),
+    ]).then(([sRes, eRes, aRes]) => {
+      if (!active) return;
+      if (sRes.status === 'fulfilled') setSuggestions(sRes.value.users.slice(0, 4));
+      if (eRes.status === 'fulfilled') setTrendingTags(eRes.value.hashtags.slice(0, 6));
+      if (aRes.status === 'fulfilled') setAnnouncements(aRes.value.announcements);
+      if (sRes.status === 'rejected' && eRes.status === 'rejected') {
+        setRailError('Discovery feeds temporarily unavailable.');
+      } else {
+        setRailError(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [pathname]);
 
   const navItems = [
@@ -91,9 +102,6 @@ export function AppShell({
     ...(user && user.role === 'ADMIN'
       ? [{ label: 'Admin', path: '/admin', icon: Shield }]
       : []),
-    ...(import.meta.env.DEV
-      ? [{ label: 'Dev Testing', path: '/dev/testing', icon: FlaskConical }]
-      : []),
   ];
 
   const isActive = (path: string) => {
@@ -105,8 +113,9 @@ export function AppShell({
     try {
       await apiFetch(`/api/users/${userId}/follow`, { method: 'POST' });
       setSuggestions((prev) => prev.filter((u) => u.id !== userId));
-    } catch {
-      // Ignore
+      setRailError(null);
+    } catch (err) {
+      setRailError(err instanceof Error ? err.message : 'Unable to follow user.');
     }
   };
 
@@ -283,6 +292,9 @@ export function AppShell({
         {/* Right Discovery & Activity Sidebar */}
         {!hideRightRail && (
           <aside className="hidden xl:block w-[320px] shrink-0 p-5 border-l border-[var(--border-hairline)] space-y-6">
+            {railError && (
+              <div className="clay-surface p-3 text-xs text-rose-400 border border-rose-500/30">{railError}</div>
+            )}
             {announcements.length > 0 && (
               <div className="clay-surface p-4 space-y-2">
                 <p className="text-xs font-semibold text-[#8CCBFF]">Platform Notice</p>

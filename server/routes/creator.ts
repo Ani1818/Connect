@@ -1,10 +1,10 @@
 import { Router, Response } from 'express';
 import { prisma } from '../db.js';
-import { AuthedRequest, requireAuth } from '../middleware.js';
+import { asyncHandler, AuthedRequest, PUBLIC_USER_SELECT, requireAuth } from '../middleware.js';
 
 const router = Router();
 
-router.get('/analytics', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/analytics', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const userId = req.user!.id;
 
   const [posts, reels, stories, followersCount, recentComments] = await Promise.all([
@@ -30,7 +30,7 @@ router.get('/analytics', requireAuth, async (req: AuthedRequest, res: Response) 
     prisma.comment.findMany({
       where: { post: { authorId: userId }, authorId: { not: userId } },
       include: {
-        author: { include: { profile: true } },
+        author: { select: PUBLIC_USER_SELECT },
         post: { select: { id: true, caption: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -96,9 +96,9 @@ router.get('/analytics', requireAuth, async (req: AuthedRequest, res: Response) 
     scheduled,
     recentComments,
   });
-});
+}));
 
-router.delete('/comments/:commentId', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.delete('/comments/:commentId', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const comment = await prisma.comment.findUnique({
     where: { id: String(req.params.commentId) },
     include: { post: true },
@@ -109,6 +109,6 @@ router.delete('/comments/:commentId', requireAuth, async (req: AuthedRequest, re
   }
   await prisma.comment.deleteMany({ where: { id: comment.id } });
   res.json({ ok: true });
-});
+}));
 
 export default router;

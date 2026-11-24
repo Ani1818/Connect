@@ -123,38 +123,6 @@ export async function trimVideoFile(
   }
 }
 
-export async function ensureSampleReelVideo(filename: string, colorHex: string, accentHex: string): Promise<string> {
-  ensureLocalDirectories();
-  const outPath = path.join(STORAGE_ROOT, 'reels', filename);
-  if (fs.existsSync(outPath)) {
-    return `/api/media/reels/${filename}`;
-  }
-  try {
-    // Generate a smooth 6-second 540x960 vertical sample video locally with FFmpeg
-    await execFileAsync('ffmpeg', [
-      '-y',
-      '-f',
-      'lavfi',
-      '-i',
-      `color=c=${colorHex}:s=540x960:d=6,format=yuv420p`,
-      '-vf',
-      `geq=r='clip(128+60*sin(2*PI*(X/540+T/2)),0,255)':g='clip(90+50*cos(2*PI*(Y/960-T/3)),0,255)':b='clip(200+45*sin(2*PI*(X/540-Y/960+T/2)),0,255)',drawbox=x=36:y=36:w=468:h=888:color=${accentHex}@0.35:t=3`,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'ultrafast',
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      outPath,
-    ]);
-    return `/api/media/reels/${filename}`;
-  } catch {
-    return '';
-  }
-}
-
 export function getDirectorySizeBytes(dirPath: string): { totalBytes: number; fileCount: number } {
   if (!fs.existsSync(dirPath)) return { totalBytes: 0, fileCount: 0 };
   let totalBytes = 0;

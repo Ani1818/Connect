@@ -4,6 +4,7 @@ import {
   Archive,
   CheckCircle2,
   Database,
+  Download,
   Eye,
   FileText,
   HardDrive,
@@ -16,7 +17,7 @@ import {
   Users2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { apiFetch, formatBytes } from '../../lib/api';
+import { apiFetch, formatBytes, getAuthToken } from '../../lib/api';
 import { GlassModal } from '../ui/Primitives';
 
 export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void }) {
@@ -36,12 +37,21 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [backups, setBackups] = useState<any[]>([]);
 
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersMeta, setUsersMeta] = useState({ totalCount: 0, hasMore: false });
+  const [postsPage, setPostsPage] = useState(1);
+  const [postsMeta, setPostsMeta] = useState({ totalCount: 0, hasMore: false });
+  const [reportsPage, setReportsPage] = useState(1);
+  const [reportsMeta, setReportsMeta] = useState({ totalCount: 0, hasMore: false });
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditMeta, setAuditMeta] = useState({ totalCount: 0, hasMore: false });
+
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
   const [annSeverity, setAnnSeverity] = useState('INFO');
   const [busyBackup, setBusyBackup] = useState(false);
 
-  // Rotate default dev password banner state
+  // Rotate admin password banner state
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [busyPassword, setBusyPassword] = useState(false);
@@ -49,29 +59,32 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
   const loadAll = async () => {
     if (!user || user.role !== 'ADMIN') return;
     try {
-      const qs = new URLSearchParams();
+      const qs = new URLSearchParams({ page: String(usersPage), limit: '25' });
       if (userSearch) qs.set('q', userSearch);
       if (userStatus !== 'all') qs.set('status', userStatus);
-      const userQuery = qs.toString() ? `?${qs.toString()}` : '';
 
       const [ov, uRes, pRes, cRes, rRes, aRes, logRes, bRes] = await Promise.all([
         apiFetch('/api/admin/overview'),
-        apiFetch<{ users: any[] }>(`/api/admin/users${userQuery}`),
-        apiFetch<{ posts: any[] }>('/api/admin/posts'),
+        apiFetch<{ users: any[]; totalCount?: number; hasMore?: boolean }>(`/api/admin/users?${qs.toString()}`),
+        apiFetch<{ posts: any[]; totalCount?: number; hasMore?: boolean }>(`/api/admin/posts?page=${postsPage}&limit=25`),
         apiFetch<{ communities: any[] }>('/api/admin/communities'),
-        apiFetch<{ reports: any[] }>('/api/admin/reports'),
+        apiFetch<{ reports: any[]; totalCount?: number; hasMore?: boolean }>(`/api/admin/reports?page=${reportsPage}&limit=25`),
         apiFetch<{ announcements: any[] }>('/api/admin/announcements'),
-        apiFetch<{ logs: any[] }>('/api/admin/audit-logs'),
-        apiFetch<{ backups: any[] }>('/api/admin/backups').catch(() => ({ backups: [] })),
+        apiFetch<{ logs: any[]; totalCount?: number; hasMore?: boolean }>(`/api/admin/audit-logs?page=${auditPage}&limit=50`),
+        apiFetch<{ backups: any[] }>('/api/admin/backups'),
       ]);
       setOverview(ov);
-      setUsers(uRes.users);
-      setPosts(pRes.posts);
-      setCommunities(cRes.communities);
-      setReports(rRes.reports);
-      setAnnouncements(aRes.announcements);
-      setAuditLogs(logRes.logs);
-      setBackups(bRes.backups);
+      setUsers(uRes.users || []);
+      setUsersMeta({ totalCount: uRes.totalCount ?? (uRes.users || []).length, hasMore: Boolean(uRes.hasMore) });
+      setPosts(pRes.posts || []);
+      setPostsMeta({ totalCount: pRes.totalCount ?? (pRes.posts || []).length, hasMore: Boolean(pRes.hasMore) });
+      setCommunities(cRes.communities || []);
+      setReports(rRes.reports || []);
+      setReportsMeta({ totalCount: rRes.totalCount ?? (rRes.reports || []).length, hasMore: Boolean(rRes.hasMore) });
+      setAnnouncements(aRes.announcements || []);
+      setAuditLogs(logRes.logs || []);
+      setAuditMeta({ totalCount: logRes.totalCount ?? (logRes.logs || []).length, hasMore: Boolean(logRes.hasMore) });
+      setBackups(bRes.backups || []);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Admin data load failed.');
     }
@@ -79,7 +92,7 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
 
   useEffect(() => {
     loadAll();
-  }, [userSearch, userStatus, user?.role]);
+  }, [userSearch, userStatus, user?.role, usersPage, postsPage, reportsPage, auditPage]);
 
   if (!user || user.role !== 'ADMIN') {
     return (
@@ -149,12 +162,16 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
   };
 
   const resolveReport = async (reportId: string, status: string, removeTargetContent = false) => {
-    await apiFetch(`/api/admin/reports/${reportId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status, removeTargetContent }),
-    });
-    onToast(`Report marked ${status.toLowerCase()}.`);
-    loadAll();
+    try {
+      await apiFetch(`/api/admin/reports/${reportId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, removeTargetContent }),
+      });
+      onToast(`Report marked ${status.toLowerCase()}.`);
+      loadAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update report.');
+    }
   };
 
   const createAnnouncement = async (e: React.FormEvent) => {
@@ -177,7 +194,7 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
     setBusyBackup(true);
     try {
       await apiFetch('/api/admin/backups', { method: 'POST' });
-      onToast('Full local backup snapshot created.');
+      onToast('Full backup snapshot created.');
       loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Backup failed.');
@@ -186,10 +203,33 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
     }
   };
 
+  const downloadBackup = async (filename: string) => {
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`/api/admin/backups/${encodeURIComponent(filename)}/download`, {
+        credentials: 'include',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      if (!res.ok) throw new Error('Backup download failed.');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Backup download failed.');
+    }
+  };
+
   const restoreBackup = async (filename: string) => {
     try {
       await apiFetch(`/api/admin/backups/${encodeURIComponent(filename)}/restore`, { method: 'POST' });
-      onToast(`Restored from ${filename}.`);
+      onToast(`Restored from ${filename} (pre-restore safety snapshot saved).`);
       loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Restore failed.');
@@ -233,9 +273,9 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-bold text-amber-300">Development Default Admin Password Active</p>
+              <p className="text-sm font-bold text-amber-300">Administrator Password Rotation Required</p>
               <p className="text-xs text-[var(--text-secondary)]">
-                Change the default seeded admin password before any public or staging deployment.
+                This administrator account is flagged for mandatory password rotation. Set a strong unique password before proceeding.
               </p>
             </div>
           </div>
@@ -251,10 +291,10 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
             <input
               type="password"
               required
-              minLength={8}
+              minLength={10}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="New strong password (8+ chars)"
+              placeholder="New strong password (10+ chars)"
               className="px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
             />
             <button type="submit" disabled={busyPassword} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold flex items-center justify-center gap-1.5">
@@ -346,12 +386,15 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
         <div className="clay-surface p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-display text-base font-bold flex items-center gap-2">
-              <Users className="w-4 h-4" /> User Management ({users.length})
+              <Users className="w-4 h-4" /> User Management ({usersMeta.totalCount})
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={userStatus}
-                onChange={(e) => setUserStatus(e.target.value as any)}
+                onChange={(e) => {
+                  setUsersPage(1);
+                  setUserStatus(e.target.value as any);
+                }}
                 className="px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
               >
                 <option value="all">All Statuses</option>
@@ -362,7 +405,10 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
               <input
                 type="search"
                 value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
+                onChange={(e) => {
+                  setUsersPage(1);
+                  setUserSearch(e.target.value);
+                }}
                 placeholder="Filter by username or email..."
                 className="px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs w-64"
               />
@@ -429,13 +475,34 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
               </tbody>
             </table>
           </div>
+          {(usersPage > 1 || usersMeta.hasMore) && (
+            <div className="flex items-center justify-end gap-2 text-xs pt-2">
+              <button
+                type="button"
+                disabled={usersPage <= 1}
+                onClick={() => setUsersPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <span className="font-mono text-[var(--text-secondary)]">Page {usersPage}</span>
+              <button
+                type="button"
+                disabled={!usersMeta.hasMore}
+                onClick={() => setUsersPage((p) => p + 1)}
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          )}
         </div>
       )}
 
       {tab === 'posts' && (
         <div className="clay-surface p-5 space-y-3">
           <h2 className="font-display text-base font-bold flex items-center gap-2">
-            <FileText className="w-4 h-4 text-[#B9A6FF]" /> Posts Moderation ({posts.length})
+            <FileText className="w-4 h-4 text-[#B9A6FF]" /> Posts Moderation ({postsMeta.totalCount})
           </h2>
           {posts.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]">No posts found.</p>
@@ -461,6 +528,27 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+          {(postsPage > 1 || postsMeta.hasMore) && (
+            <div className="flex items-center justify-end gap-2 text-xs pt-2">
+              <button
+                type="button"
+                disabled={postsPage <= 1}
+                onClick={() => setPostsPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <span className="font-mono text-[var(--text-secondary)]">Page {postsPage}</span>
+              <button
+                type="button"
+                disabled={!postsMeta.hasMore}
+                onClick={() => setPostsPage((p) => p + 1)}
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+              >
+                Next
+              </button>
             </div>
           )}
         </div>
@@ -627,6 +715,29 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
               </tbody>
             </table>
           </div>
+          {(auditPage > 1 || auditMeta.hasMore) && (
+            <div className="flex items-center justify-end gap-2 text-xs pt-2">
+              <button
+                type="button"
+                disabled={auditPage <= 1}
+                onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <span className="font-mono text-[var(--text-secondary)]">
+                Page {auditPage} · {auditMeta.totalCount} total
+              </span>
+              <button
+                type="button"
+                disabled={!auditMeta.hasMore}
+                onClick={() => setAuditPage((p) => p + 1)}
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -635,9 +746,9 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
           <div className="flex items-center justify-between gap-4 flex-wrap">
             <div>
               <h2 className="font-display text-base font-bold flex items-center gap-2">
-                <Archive className="w-4 h-4 text-[#B9A6FF]" /> Local Database & Storage Backups
+                <Archive className="w-4 h-4 text-[#B9A6FF]" /> Database & Storage Backups
               </h2>
-              <p className="text-xs text-[var(--text-secondary)]">Creates full `.zip` snapshots of `database/connect.db` and `storage/` in `backups/`.</p>
+              <p className="text-xs text-[var(--text-secondary)]">Creates full `.zip` snapshots of database state and `storage/` in `backups/`.</p>
             </div>
             <button
               type="button"
@@ -660,13 +771,22 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
                       {formatBytes(b.sizeBytes)} · {new Date(b.createdAt).toLocaleString()}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => restoreBackup(b.filename)}
-                    className="px-3 py-1.5 rounded-xl clay-secondary font-semibold flex items-center gap-1.5 text-amber-300"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" /> Restore
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => downloadBackup(b.filename)}
+                      className="px-3 py-1.5 rounded-xl clay-secondary font-semibold flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => restoreBackup(b.filename)}
+                      className="px-3 py-1.5 rounded-xl clay-secondary font-semibold flex items-center gap-1.5 text-amber-300"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Restore
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

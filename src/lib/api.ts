@@ -1,4 +1,5 @@
 let authToken: string | null = null;
+let mediaToken: string | null = null;
 
 export function setAuthToken(token: string | null): void {
   authToken = token;
@@ -8,18 +9,35 @@ export function getAuthToken(): string | null {
   return authToken;
 }
 
+export function setMediaToken(token: string | null): void {
+  mediaToken = token;
+}
+
+export function getMediaToken(): string | null {
+  return mediaToken;
+}
+
 export function mediaUrl(url: string): string {
   if (!url) return '';
   if (
-    authToken &&
+    mediaToken &&
     (url.startsWith('/api/media/messages/') ||
       url.startsWith('/api/media/documents/') ||
       url.startsWith('/api/media/voice-notes/'))
   ) {
     const sep = url.includes('?') ? '&' : '?';
-    return `${url}${sep}token=${encodeURIComponent(authToken)}`;
+    return `${url}${sep}mt=${encodeURIComponent(mediaToken)}`;
   }
   return url;
+}
+
+export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw || typeof raw !== 'string') return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
 }
 
 export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
@@ -42,7 +60,10 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   const data = contentType.includes('application/json') ? await res.json() : await res.text();
 
   if (!res.ok) {
-    const message = typeof data === 'object' && data && 'error' in data ? String((data as any).error) : `Request failed (${res.status})`;
+    const message =
+      typeof data === 'object' && data && 'error' in data
+        ? String((data as any).error)
+        : `Request failed (${res.status})`;
     throw new Error(message);
   }
   return data as T;

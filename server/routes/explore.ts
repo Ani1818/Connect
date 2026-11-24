@@ -1,12 +1,20 @@
 import { Router, Response } from 'express';
 import { prisma } from '../db.js';
-import { AuthedRequest, optionalAuth, requireAuth } from '../middleware.js';
+import { asyncHandler, AuthedRequest, optionalAuth, PUBLIC_USER_SELECT, requireAuth } from '../middleware.js';
 
 const router = Router();
 
-router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/', optionalAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const q = String(req.query.q || '').trim();
   const viewerId = req.user?.id;
+
+  let blockedIds: string[] = [];
+  if (viewerId) {
+    const blocks = await prisma.block.findMany({
+      where: { OR: [{ blockerId: viewerId }, { blockedId: viewerId }] },
+    });
+    blockedIds = [...new Set(blocks.map((b) => (b.blockerId === viewerId ? b.blockedId : b.blockerId)))];
+  }
 
   if (q && viewerId) {
     await prisma.recentSearch.create({ data: { userId: viewerId, query: q.slice(0, 80) } }).catch(() => {});
@@ -17,6 +25,8 @@ router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
       where: {
         isSuspended: false,
         isDeactivated: false,
+        passwordHash: { not: '!BOOTSTRAP_PENDING!' },
+        ...(blockedIds.length ? { id: { notIn: blockedIds } } : {}),
         ...(q
           ? {
               OR: [
@@ -28,7 +38,7 @@ router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
           : {}),
       },
       include: {
-        profile: true,
+        profile: { select: { displayName: true, avatarUrl: true, bio: true } },
         _count: { select: { followers: true, posts: true } },
       },
       take: 12,
@@ -44,11 +54,16 @@ router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
         isDraft: false,
         isArchived: false,
         audience: 'PUBLIC',
-        author: { isSuspended: false, isDeactivated: false, profile: { isPrivate: false } },
+        author: {
+          isSuspended: false,
+          isDeactivated: false,
+          ...(blockedIds.length ? { id: { notIn: blockedIds } } : {}),
+          profile: { isPrivate: false },
+        },
         ...(q ? { OR: [{ caption: { contains: q } }, { location: { contains: q } }] } : {}),
       },
       include: {
-        author: { include: { profile: true } },
+        author: { select: PUBLIC_USER_SELECT },
         media: { orderBy: { orderIndex: 'asc' } },
         _count: { select: { likes: true, comments: true } },
       },
@@ -57,11 +72,16 @@ router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
     }),
     prisma.reel.findMany({
       where: {
-        author: { isSuspended: false, isDeactivated: false },
+        author: {
+          isSuspended: false,
+          isDeactivated: false,
+          ...(blockedIds.length ? { id: { notIn: blockedIds } } : {}),
+          profile: { isPrivate: false },
+        },
         ...(q ? { caption: { contains: q } } : {}),
       },
       include: {
-        author: { include: { profile: true } },
+        author: { select: PUBLIC_USER_SELECT },
         _count: { select: { likes: true, comments: true } },
       },
       orderBy: { viewsCount: 'desc' },
@@ -102,11 +122,11 @@ router.get('/', optionalAuth, async (req: AuthedRequest, res: Response) => {
     communities,
     recentSearches: [...new Set(recentSearches.map((r) => r.query))],
   });
-});
+}));
 
-router.delete('/recent', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.delete('/recent', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   await prisma.recentSearch.deleteMany({ where: { userId: req.user!.id } });
   res.json({ ok: true });
-});
+}));
 
 export default router;

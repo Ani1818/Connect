@@ -50,6 +50,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
     const s = io({
       auth: { token },
+      withCredentials: true,
       transports: ['websocket', 'polling'],
       reconnection: true,
     });
@@ -59,7 +60,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     });
 
     s.on('notification:new', () => {
-      refreshUser().catch(() => {});
+      void refreshUser();
     });
 
     s.on('call:incoming', (payload: IncomingCallPayload) => {

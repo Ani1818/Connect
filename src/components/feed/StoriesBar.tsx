@@ -99,8 +99,8 @@ export function StoriesBar({
       onReload();
       onToast('Response recorded!');
       setQuestionReply('');
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to submit response.');
     }
   };
 
@@ -112,8 +112,8 @@ export function StoriesBar({
         body: JSON.stringify({ reaction: emoji }),
       });
       onToast(`Reacted ${emoji}`);
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to send reaction.');
     }
   };
 

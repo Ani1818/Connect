@@ -49,14 +49,16 @@ export function ExploreView() {
   const [tab, setTab] = useState<'all' | 'people' | 'posts' | 'reels' | 'communities'>('all');
   const [data, setData] = useState<ExplorePayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const runSearch = async (term: string) => {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiFetch<ExplorePayload>(`/api/explore${term ? `?q=${encodeURIComponent(term)}` : ''}`);
       setData(res);
-    } catch {
-      // Ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load Explore right now.');
     } finally {
       setLoading(false);
     }
@@ -72,8 +74,12 @@ export function ExploreView() {
   };
 
   const clearHistory = async () => {
-    await apiFetch('/api/explore/recent', { method: 'DELETE' }).catch(() => {});
-    setData((prev) => (prev ? { ...prev, recentSearches: [] } : prev));
+    try {
+      await apiFetch('/api/explore/recent', { method: 'DELETE' });
+      setData((prev) => (prev ? { ...prev, recentSearches: [] } : prev));
+    } catch (err) {
+      console.error('Failed to clear search history:', err);
+    }
   };
 
   return (
@@ -140,11 +146,19 @@ export function ExploreView() {
         ))}
       </div>
 
-      {loading || !data ? (
+      {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {[1, 2, 3, 4].map((n) => (
             <div key={n} className="clay-surface h-28 animate-pulse" />
           ))}
+        </div>
+      ) : error || !data ? (
+        <div className="clay-surface p-8 text-center space-y-3">
+          <p className="font-display text-lg font-bold">Unable to load Explore</p>
+          <p className="text-sm text-[var(--text-secondary)]">{error || 'Please try again.'}</p>
+          <button type="button" onClick={() => runSearch(query)} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold">
+            Retry
+          </button>
         </div>
       ) : (
         <div className="space-y-8">

@@ -117,7 +117,7 @@ export function PostComposer({
               type="text"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              placeholder="San Francisco, CA"
+              placeholder="City, Country"
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
             />
           </div>
@@ -129,7 +129,7 @@ export function PostComposer({
               type="text"
               value={collaboratorUsername}
               onChange={(e) => setCollaboratorUsername(e.target.value)}
-              placeholder="elena"
+              placeholder="username"
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
             />
           </div>

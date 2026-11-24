@@ -1,16 +1,85 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import type { Request, Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import { prisma } from './db.js';
 
 const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 export const SESSION_COOKIE_NAME = 'connect_session';
 
+const DISALLOWED_PASSWORD_HASHES = new Set([
+  'ba33f9a8b6019fa704d1e35ed43c3603b9a6d7165f5f55a4adadd071e026fe2b',
+  'f8110ea63436f8eec10a3b064191ecee80e66dccac9727d826ccd5b724026bca',
+  'a109e36947ad56de1dca1cc49f0ef8ac9ad9a7b1aa0df41fb3c4cb73c1ff01ea',
+  'cd1f429fa9db6773af251e8443e63b5e1ecda1bcd2cb8737e25b4098a338ae15',
+  'ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f',
+  '5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8',
+]);
+
 export function getSessionSecret(): string {
-  return process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
-    ? process.env.SESSION_SECRET.trim()
-    : FALLBACK_SECRET;
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured && configured.length > 0) {
+    return configured;
+  }
+  return FALLBACK_SECRET;
+}
+
+export function assertProductionSecrets(): void {
+  if (process.env.NODE_ENV !== 'production') return;
+  const configured = process.env.SESSION_SECRET?.trim() || '';
+  if (configured.length < 32) {
+    throw new Error(
+      'FATAL: SESSION_SECRET must be set to a random string of at least 32 characters in production.'
+    );
+  }
+}
+
+export function validatePasswordStrength(password: string): { valid: boolean; reason?: string } {
+  if (typeof password !== 'string') {
+    return { valid: false, reason: 'Password is required.' };
+  }
+  if (password.length < 10 || password.length > 128) {
+    return { valid: false, reason: 'Password must be between 10 and 128 characters.' };
+  }
+  const digest = crypto.createHash('sha256').update(password).digest('hex');
+  if (DISALLOWED_PASSWORD_HASHES.has(digest)) {
+    return { valid: false, reason: 'Choose a unique password — shared or common passwords are not allowed.' };
+  }
+  if (!/[A-Z]/.test(password)) {
+    return { valid: false, reason: 'Password must include at least one uppercase letter.' };
+  }
+  if (!/[a-z]/.test(password)) {
+    return { valid: false, reason: 'Password must include at least one lowercase letter.' };
+  }
+  if (!/[0-9]/.test(password)) {
+    return { valid: false, reason: 'Password must include at least one number.' };
+  }
+  if (!/[^A-Za-z0-9]/.test(password)) {
+    return { valid: false, reason: 'Password must include at least one special character.' };
+  }
+  return { valid: true };
+}
+
+export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw || typeof raw !== 'string') return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function cleanupUploadedFiles(
+  files?: Express.Multer.File | Express.Multer.File[] | null
+): void {
+  if (!files) return;
+  const list = Array.isArray(files) ? files : [files];
+  for (const f of list) {
+    if (f?.path) {
+      fs.promises.unlink(f.path).catch(() => {});
+    }
+  }
 }
 
 export function hashPassword(password: string): string {
@@ -18,7 +87,7 @@ export function hashPassword(password: string): string {
 }
 
 export function verifyPassword(password: string, stored: string): boolean {
-  if (!stored) return false;
+  if (!stored || stored.startsWith('!')) return false;
   if (stored.startsWith('$2a$') || stored.startsWith('$2b$') || stored.startsWith('$2y$')) {
     return bcrypt.compareSync(password, stored);
   }
@@ -95,6 +164,60 @@ export function signMediaAccessToken(userId: string | null, category: string, fi
   const payload = `${userId || 'anon'}:${category}:${filename}:${exp}`;
   const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
   return Buffer.from(`${payload}:${sig}`).toString('base64url');
+}
+
+export function verifyMediaAccessToken(
+  token: string,
+  expectedCategory: string,
+  expectedFilename: string
+): { userId: string | null } | null {
+  if (!token || typeof token !== 'string') return null;
+  try {
+    const decoded = Buffer.from(token, 'base64url').toString('utf8');
+    const parts = decoded.split(':');
+    if (parts.length !== 5) return null;
+    const [userId, category, filename, expStr, providedSig] = parts;
+    if (!userId || !category || !filename || !expStr || !providedSig) return null;
+    if (category !== expectedCategory || filename !== expectedFilename) return null;
+    const exp = Number(expStr);
+    if (!Number.isFinite(exp) || exp < Date.now()) return null;
+
+    const payload = `${userId}:${category}:${filename}:${expStr}`;
+    const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
+    const a = Buffer.from(providedSig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    return { userId: userId === 'anon' ? null : userId };
+  } catch {
+    return null;
+  }
+}
+
+export function signUserMediaSessionToken(userId: string): string {
+  const exp = Date.now() + 1000 * 60 * 60 * 12; // 12 hours
+  const payload = `media:${userId}:${exp}`;
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
+  return Buffer.from(`${payload}:${sig}`).toString('base64url');
+}
+
+export function verifyUserMediaSessionToken(token: string): string | null {
+  if (!token || typeof token !== 'string') return null;
+  try {
+    const decoded = Buffer.from(token, 'base64url').toString('utf8');
+    const parts = decoded.split(':');
+    if (parts.length !== 4 || parts[0] !== 'media') return null;
+    const [, userId, expStr, providedSig] = parts;
+    const exp = Number(expStr);
+    if (!userId || !Number.isFinite(exp) || exp < Date.now()) return null;
+    const payload = `media:${userId}:${expStr}`;
+    const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
+    const a = Buffer.from(providedSig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    return userId;
+  } catch {
+    return null;
+  }
 }
 
 export function sanitizeExternalUrl(url: string): string {
@@ -228,6 +351,27 @@ export function resolveSafeBackupPath(filename: string): string | null {
   return resolved;
 }
 
+const SENSITIVE_LOG_KEYS = new Set([
+  'password',
+  'passwordhash',
+  'token',
+  'secret',
+  'passcode',
+  'twofactorsecret',
+]);
+
+function redactMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(metadata)) {
+    if (SENSITIVE_LOG_KEYS.has(key.toLowerCase())) {
+      out[key] = '[REDACTED]';
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
 export async function logAudit(
   actorId: string | null,
   action: string,
@@ -243,7 +387,7 @@ export async function logAudit(
         action,
         targetType,
         targetId,
-        metadataJson: JSON.stringify(metadata),
+        metadataJson: JSON.stringify(redactMetadata(metadata)),
         ipAddress,
       },
     });

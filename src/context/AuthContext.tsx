@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, setAuthToken } from '../lib/api';
+import { apiFetch, setAuthToken, setMediaToken } from '../lib/api';
 import { CurrentUser } from '../types';
 import { useTheme } from './ThemeContext';
 
@@ -7,7 +7,7 @@ interface AuthContextValue {
   user: CurrentUser | null;
   token: string | null;
   loading: boolean;
-  loginWithToken: (token: string, user: CurrentUser) => void;
+  loginWithToken: (token: string, user: CurrentUser, mediaToken?: string | null) => void;
   refreshUser: () => Promise<void>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
@@ -32,8 +32,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithToken = useCallback(
-    (nextToken: string, nextUser: CurrentUser) => {
+    (nextToken: string, nextUser: CurrentUser, nextMediaToken?: string | null) => {
       setAuthToken(nextToken);
+      setMediaToken(nextMediaToken || null);
       setTokenState(nextToken);
       setUser(nextUser);
       applyUserPreferences(nextUser);
@@ -43,15 +44,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     try {
-      const data = await apiFetch<{ user: CurrentUser; token?: string }>('/api/auth/me');
+      const data = await apiFetch<{ user: CurrentUser; token?: string; mediaToken?: string }>('/api/auth/me');
       if (data.token) {
         setAuthToken(data.token);
         setTokenState(data.token);
+      }
+      if (data.mediaToken) {
+        setMediaToken(data.mediaToken);
       }
       setUser(data.user);
       applyUserPreferences(data.user);
     } catch {
       setAuthToken(null);
+      setMediaToken(null);
       setTokenState(null);
       setUser(null);
     } finally {
@@ -67,9 +72,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
-      // Ignore network errors on logout
+      // Session cleanup still proceeds locally if network drops
     } finally {
       setAuthToken(null);
+      setMediaToken(null);
       setTokenState(null);
       setUser(null);
     }
@@ -79,9 +85,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiFetch('/api/auth/logout-all', { method: 'POST' });
     } catch {
-      // Ignore
+      // Session cleanup still proceeds locally if network drops
     } finally {
       setAuthToken(null);
+      setMediaToken(null);
       setTokenState(null);
       setUser(null);
     }

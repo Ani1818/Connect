@@ -1,8 +1,14 @@
 import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import QRCode from 'qrcode';
+import {
+  BootstrapError,
+  BOOTSTRAP_PENDING_HASH,
+  completeOneTimeAdminSetup,
+  getBootstrapStatus,
+} from '../bootstrap-admin.js';
 import { prisma } from '../db.js';
-import { AuthedRequest, authRateLimiter, requireAuth } from '../middleware.js';
+import { asyncHandler, AuthedRequest, authRateLimiter, requireAuth } from '../middleware.js';
 import {
   clearSessionCookie,
   generateSessionToken,
@@ -12,13 +18,13 @@ import {
   hashToken,
   logAudit,
   setSessionCookie,
+  signUserMediaSessionToken,
+  validatePasswordStrength,
   verifyPassword,
   verifyTotpCode,
 } from '../security.js';
 
 const router = Router();
-const passwordResetTokens = new Map<string, { userId: string; expiresAt: number }>();
-const emailVerificationCodes = new Map<string, { userId: string; code: string; expiresAt: number }>();
 
 function parseDeviceName(ua = ''): string {
   if (/Mobile|Android|iPhone/i.test(ua)) return 'Mobile Browser';
@@ -62,12 +68,10 @@ export async function serializeUserMe(userId: string) {
     },
   });
   if (!user) return null;
-  const unreadNotifications = await prisma.notification.count({
-    where: { recipientId: user.id, isRead: false },
-  });
-  const pendingFollowRequests = await prisma.followRequest.count({
-    where: { receiverId: user.id, status: 'PENDING' },
-  });
+  const [unreadNotifications, pendingFollowRequests] = await Promise.all([
+    prisma.notification.count({ where: { recipientId: user.id, isRead: false } }),
+    prisma.followRequest.count({ where: { receiverId: user.id, status: 'PENDING' } }),
+  ]);
   return {
     id: user.id,
     username: user.username,
@@ -78,7 +82,6 @@ export async function serializeUserMe(userId: string) {
     isEmailVerified: user.isEmailVerified,
     twoFactorEnabled: user.twoFactorEnabled,
     mustChangePassword: user.mustChangePassword,
-    isDevAccount: user.isDevAccount,
     isOnline: user.isOnline,
     lastActiveAt: user.lastActiveAt,
     createdAt: user.createdAt,
@@ -90,7 +93,38 @@ export async function serializeUserMe(userId: string) {
   };
 }
 
-router.get('/check-username', async (req: Request, res: Response) => {
+router.get('/bootstrap-status', asyncHandler(async (_req: Request, res: Response) => {
+  const status = await getBootstrapStatus();
+  res.json(status);
+}));
+
+router.post('/bootstrap-admin', authRateLimiter, asyncHandler(async (req: Request, res: Response) => {
+  try {
+    const { email, username, password, displayName, setupToken } = req.body || {};
+    const { userId } = await completeOneTimeAdminSetup({
+      email: String(email || ''),
+      username: String(username || 'admin'),
+      password: String(password || ''),
+      displayName: displayName ? String(displayName) : undefined,
+      setupToken: setupToken ? String(setupToken) : undefined,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    const { rawToken } = await createSessionForUser(userId, req);
+    setSessionCookie(req, res, rawToken);
+    const me = await serializeUserMe(userId);
+    const mediaToken = signUserMediaSessionToken(userId);
+    res.status(201).json({ token: rawToken, mediaToken, user: me });
+  } catch (err) {
+    if (err instanceof BootstrapError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    throw err;
+  }
+}));
+
+router.get('/check-username', asyncHandler(async (req: Request, res: Response) => {
   const raw = String(req.query.username || '').trim().toLowerCase();
   if (!/^[a-z0-9_]{3,24}$/.test(raw)) {
     res.json({ available: false, reason: 'Username must be 3–24 characters (letters, numbers, underscores).' });
@@ -98,32 +132,9 @@ router.get('/check-username', async (req: Request, res: Response) => {
   }
   const existing = await prisma.user.findUnique({ where: { username: raw } });
   res.json({ available: !existing, reason: existing ? 'Username is already taken.' : 'Available' });
-});
+}));
 
-router.get('/demo-accounts', async (_req: Request, res: Response) => {
-  const demoUsers = await prisma.user.findMany({
-    where: { username: { in: ['aria', 'marcus', 'elena', 'devon'] } },
-    include: { profile: true },
-    orderBy: { username: 'asc' },
-  });
-  const adminCount = await prisma.user.count({ where: { role: 'ADMIN' } });
-  res.json({
-    accounts: demoUsers.map((u) => ({
-      id: u.id,
-      username: u.username,
-      role: u.role,
-      displayName: u.profile?.displayName || u.username,
-      avatarUrl: u.profile?.avatarUrl || '',
-      bio: u.profile?.bio || '',
-      isVerified: u.isVerified,
-    })),
-    adminClaimed: adminCount > 0,
-    adminPasscodeConfigured: Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0),
-    isDevelopment: process.env.NODE_ENV !== 'production',
-  });
-});
-
-router.post('/register', authRateLimiter, async (req: Request, res: Response) => {
+router.post('/register', authRateLimiter, asyncHandler(async (req: Request, res: Response) => {
   try {
     const { username, email, phone, password, displayName, acceptTerms } = req.body || {};
     if (!acceptTerms) {
@@ -141,8 +152,18 @@ router.post('/register', authRateLimiter, async (req: Request, res: Response) =>
       res.status(400).json({ error: 'Provide either an email address or phone number.' });
       return;
     }
-    if (!password || String(password).length < 8) {
-      res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: 'Enter a valid email address.' });
+      return;
+    }
+    if (cleanPhone && !/^\+?[0-9\s()-]{7,20}$/.test(cleanPhone)) {
+      res.status(400).json({ error: 'Enter a valid phone number.' });
+      return;
+    }
+
+    const strength = validatePasswordStrength(String(password || ''));
+    if (!strength.valid) {
+      res.status(400).json({ error: strength.reason });
       return;
     }
 
@@ -167,7 +188,7 @@ router.post('/register', authRateLimiter, async (req: Request, res: Response) =>
         phone: cleanPhone,
         passwordHash: hashPassword(String(password)),
         role: 'USER',
-        isEmailVerified: Boolean(cleanEmail),
+        isEmailVerified: false,
         profile: {
           create: {
             displayName: String(displayName || cleanUsername).trim().slice(0, 60),
@@ -184,13 +205,14 @@ router.post('/register', authRateLimiter, async (req: Request, res: Response) =>
     setSessionCookie(req, res, rawToken);
     await logAudit(user.id, 'USER_REGISTERED', 'USER', user.id, { username: user.username }, req.ip);
     const me = await serializeUserMe(user.id);
-    res.status(201).json({ token: rawToken, user: me });
+    const mediaToken = signUserMediaSessionToken(user.id);
+    res.status(201).json({ token: rawToken, mediaToken, user: me });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Registration failed.' });
   }
-});
+}));
 
-router.post('/login', authRateLimiter, async (req: Request, res: Response) => {
+router.post('/login', authRateLimiter, asyncHandler(async (req: Request, res: Response) => {
   try {
     const { identifier, password, totpCode } = req.body || {};
     const cleanId = String(identifier || '').trim().toLowerCase();
@@ -205,7 +227,24 @@ router.post('/login', authRateLimiter, async (req: Request, res: Response) => {
       },
     });
 
-    if (!user || !verifyPassword(String(password), user.passwordHash)) {
+    if (!user) {
+      res.status(401).json({ error: 'Invalid username/email or password.' });
+      return;
+    }
+
+    if (user.passwordHash === BOOTSTRAP_PENDING_HASH || user.passwordHash.startsWith('!')) {
+      res.status(403).json({
+        error: 'Initial administrator setup is required before signing in to this account.',
+      });
+      return;
+    }
+
+    if (process.env.NODE_ENV === 'production' && user.isDevAccount) {
+      res.status(403).json({ error: 'Development accounts are disabled in production.' });
+      return;
+    }
+
+    if (!verifyPassword(String(password), user.passwordHash)) {
       res.status(401).json({ error: 'Invalid username/email or password.' });
       return;
     }
@@ -214,10 +253,7 @@ router.post('/login', authRateLimiter, async (req: Request, res: Response) => {
       res.status(403).json({ error: 'This account has been suspended by a moderator.' });
       return;
     }
-    if (process.env.NODE_ENV === 'production' && user.isDevAccount) {
-      res.status(403).json({ error: 'Development test accounts are disabled in production.' });
-      return;
-    }
+
     if (user.isDeactivated) {
       await prisma.user.update({ where: { id: user.id }, data: { isDeactivated: false, deactivatedAt: null } });
     }
@@ -237,209 +273,173 @@ router.post('/login', authRateLimiter, async (req: Request, res: Response) => {
     setSessionCookie(req, res, rawToken);
     await logAudit(user.id, 'USER_LOGIN', 'USER', user.id, {}, req.ip);
     const me = await serializeUserMe(user.id);
-    res.json({ token: rawToken, user: me });
+    const mediaToken = signUserMediaSessionToken(user.id);
+    res.json({ token: rawToken, mediaToken, user: me });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Login failed.' });
   }
-});
+}));
 
-router.post('/quick-login', authRateLimiter, async (req: Request, res: Response) => {
-  if (process.env.NODE_ENV === 'production' || process.env.ENABLE_DEMO_LOGIN === 'false') {
-    res.status(403).json({ error: 'Quick demo login is disabled in this environment.' });
-    return;
-  }
-  const { username } = req.body || {};
-  const clean = String(username || '').trim().toLowerCase();
-  if (!['aria', 'marcus', 'elena', 'devon'].includes(clean)) {
-    res.status(400).json({ error: 'Quick login is only available for seeded demo personas.' });
-    return;
-  }
-  const user = await prisma.user.findUnique({ where: { username: clean } });
-  if (!user || user.isSuspended) {
-    res.status(404).json({ error: 'Demo account unavailable.' });
-    return;
-  }
-  const { rawToken } = await createSessionForUser(user.id, req);
-  setSessionCookie(req, res, rawToken);
-  const me = await serializeUserMe(user.id);
-  res.json({ token: rawToken, user: me });
-});
-
-router.post('/claim-admin', authRateLimiter, async (req: Request, res: Response) => {
-  try {
-    const { username, password, passcode } = req.body || {};
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
-    const existingAdmin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
-
-    if (envPasscode) {
-      if (passcode !== envPasscode) {
-        res.status(403).json({ error: 'Invalid server ADMIN_PASSCODE.' });
-        return;
-      }
-      let adminUser = existingAdmin;
-      if (!adminUser) {
-        const cleanUsername = String(username || 'admin').trim().toLowerCase().replace(/[^a-z0-9_]/g, '') || 'admin';
-        adminUser = await prisma.user.create({
-          data: {
-            username: cleanUsername,
-            email: `${cleanUsername}@connect.local`,
-            passwordHash: hashPassword(String(password || envPasscode)),
-            role: 'ADMIN',
-            isVerified: true,
-            isEmailVerified: true,
-            profile: { create: { displayName: 'Platform Admin', bio: 'CONNECT System Administrator', onboardingDone: true } },
-            settings: { create: { theme: 'dark', accentColor: '#6C4CE3' } },
-          },
-        });
-      }
-      const { rawToken } = await createSessionForUser(adminUser.id, req);
-      setSessionCookie(req, res, rawToken);
-      await logAudit(adminUser.id, 'ADMIN_ACCESS_PASSCODE', 'USER', adminUser.id, {}, req.ip);
-      const me = await serializeUserMe(adminUser.id);
-      res.json({ token: rawToken, user: me });
-      return;
-    }
-
-    if (existingAdmin) {
-      res.status(409).json({ error: 'Admin account has already been claimed. Sign in with your admin password.' });
-      return;
-    }
-
-    const cleanPass = String(password || '');
-    if (cleanPass.length < 8) {
-      res.status(400).json({ error: 'Choose an admin password of at least 8 characters.' });
-      return;
-    }
-
-    const cleanUsername = String(username || 'admin').trim().toLowerCase();
-    if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername)) {
-      res.status(400).json({ error: 'Admin username must be 3–24 characters.' });
-      return;
-    }
-
-    const existingUser = await prisma.user.findUnique({ where: { username: cleanUsername } });
-    if (existingUser) {
-      res.status(409).json({ error: 'Username already exists. Choose a dedicated admin username.' });
-      return;
-    }
-
-    const adminUser = await prisma.user.create({
-      data: {
-        username: cleanUsername,
-        email: `${cleanUsername}@connect.local`,
-        passwordHash: hashPassword(cleanPass),
-        role: 'ADMIN',
-        isVerified: true,
-        isEmailVerified: true,
-        profile: {
-          create: {
-            displayName: 'Platform Admin',
-            bio: 'CONNECT Administrator & Governance',
-            onboardingDone: true,
-          },
-        },
-        settings: { create: { theme: 'dark', accentColor: '#6C4CE3' } },
-      },
-    });
-
-    const { rawToken } = await createSessionForUser(adminUser.id, req);
-    setSessionCookie(req, res, rawToken);
-    await logAudit(adminUser.id, 'ADMIN_CLAIMED', 'USER', adminUser.id, { username: adminUser.username }, req.ip);
-    const me = await serializeUserMe(adminUser.id);
-    res.status(201).json({ token: rawToken, user: me });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Admin claim failed.' });
-  }
-});
-
-router.post('/forgot-password', authRateLimiter, async (req: Request, res: Response) => {
+router.post('/forgot-password', authRateLimiter, asyncHandler(async (req: Request, res: Response) => {
   const { identifier } = req.body || {};
   const clean = String(identifier || '').trim().toLowerCase();
+  if (!clean) {
+    res.status(400).json({ error: 'Enter your username or email address.' });
+    return;
+  }
+
   const user = await prisma.user.findFirst({
-    where: { OR: [{ email: clean }, { username: clean }] },
+    where: {
+      OR: [{ email: clean }, { username: clean }],
+      passwordHash: { not: BOOTSTRAP_PENDING_HASH },
+    },
   });
+
   if (!user) {
     res.json({ ok: true, message: 'If an account matches, a reset token has been generated.' });
     return;
   }
-  const code = crypto.randomBytes(3).toString('hex').toUpperCase();
-  passwordResetTokens.set(code, { userId: user.id, expiresAt: Date.now() + 15 * 60 * 1000 });
+
+  const code = crypto.randomBytes(6).toString('hex').toUpperCase();
+  const tokenHash = hashToken(`reset:${code}`);
+  await prisma.verificationToken.deleteMany({
+    where: { userId: user.id, purpose: 'PASSWORD_RESET', usedAt: null },
+  });
+  await prisma.verificationToken.create({
+    data: {
+      userId: user.id,
+      purpose: 'PASSWORD_RESET',
+      tokenHash,
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+    },
+  });
+
   await logAudit(user.id, 'PASSWORD_RESET_REQUESTED', 'USER', user.id, {}, req.ip);
-  // In local self-hosted preview without SMTP, return previewCode only in non-production
   res.json({
     ok: true,
     message: 'Reset verification code issued (valid for 15 minutes).',
-    previewCode: process.env.NODE_ENV !== 'production' ? code : undefined,
+    ...(process.env.NODE_ENV !== 'production' ? { previewCode: code } : {}),
   });
-});
+}));
 
-router.post('/reset-password', authRateLimiter, async (req: Request, res: Response) => {
+router.post('/reset-password', authRateLimiter, asyncHandler(async (req: Request, res: Response) => {
   const { code, newPassword } = req.body || {};
-  const entry = passwordResetTokens.get(String(code || '').trim().toUpperCase());
-  if (!entry || entry.expiresAt < Date.now()) {
+  const normalizedCode = String(code || '').trim().toUpperCase();
+  if (!normalizedCode) {
+    res.status(400).json({ error: 'Verification code is required.' });
+    return;
+  }
+
+  const strength = validatePasswordStrength(String(newPassword || ''));
+  if (!strength.valid) {
+    res.status(400).json({ error: strength.reason });
+    return;
+  }
+
+  const tokenHash = hashToken(`reset:${normalizedCode}`);
+  const tokenRecord = await prisma.verificationToken.findUnique({
+    where: { tokenHash },
+  });
+
+  if (
+    !tokenRecord ||
+    tokenRecord.purpose !== 'PASSWORD_RESET' ||
+    tokenRecord.usedAt !== null ||
+    tokenRecord.expiresAt < new Date()
+  ) {
     res.status(400).json({ error: 'Invalid or expired reset code.' });
     return;
   }
-  if (!newPassword || String(newPassword).length < 8) {
-    res.status(400).json({ error: 'New password must be at least 8 characters.' });
-    return;
-  }
-  const targetUser = await prisma.user.findUnique({ where: { id: entry.userId } });
+
+  const targetUser = await prisma.user.findUnique({ where: { id: tokenRecord.userId } });
   if (!targetUser) {
     res.status(404).json({ error: 'Account no longer exists.' });
     return;
   }
-  await prisma.user.update({
-    where: { id: entry.userId },
-    data: { passwordHash: hashPassword(String(newPassword)) },
-  });
-  passwordResetTokens.delete(String(code || '').trim().toUpperCase());
-  await prisma.session.deleteMany({ where: { userId: entry.userId } });
-  await logAudit(entry.userId, 'PASSWORD_RESET_COMPLETED', 'USER', entry.userId, {}, req.ip);
-  res.json({ ok: true });
-});
 
-router.get('/me', requireAuth, async (req: AuthedRequest, res: Response) => {
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: targetUser.id },
+      data: { passwordHash: hashPassword(String(newPassword)), mustChangePassword: false },
+    }),
+    prisma.verificationToken.update({
+      where: { id: tokenRecord.id },
+      data: { usedAt: new Date() },
+    }),
+    prisma.session.deleteMany({ where: { userId: targetUser.id } }),
+  ]);
+
+  await logAudit(targetUser.id, 'PASSWORD_RESET_COMPLETED', 'USER', targetUser.id, {}, req.ip);
+  res.json({ ok: true });
+}));
+
+router.get('/me', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const me = await serializeUserMe(req.user!.id);
   if (!me) {
     res.status(404).json({ error: 'User not found.' });
     return;
   }
-  res.json({ user: me, token: req.sessionToken });
-});
+  const mediaToken = signUserMediaSessionToken(req.user!.id);
+  res.json({ user: me, token: req.sessionToken, mediaToken });
+}));
 
-router.post('/verify-email/request', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/verify-email/request', requireAuth, authRateLimiter, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const code = crypto.randomInt(100000, 999999).toString();
-  emailVerificationCodes.set(req.user!.id, {
-    userId: req.user!.id,
-    code,
-    expiresAt: Date.now() + 15 * 60 * 1000,
+  const tokenHash = hashToken(`verify:${req.user!.id}:${code}`);
+  await prisma.verificationToken.deleteMany({
+    where: { userId: req.user!.id, purpose: 'EMAIL_VERIFY', usedAt: null },
+  });
+  await prisma.verificationToken.create({
+    data: {
+      userId: req.user!.id,
+      purpose: 'EMAIL_VERIFY',
+      tokenHash,
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+    },
   });
   res.json({
     ok: true,
     message: 'Verification code generated.',
-    previewCode: process.env.NODE_ENV !== 'production' ? code : undefined,
+    ...(process.env.NODE_ENV !== 'production' ? { previewCode: code } : {}),
   });
-});
+}));
 
-router.post('/verify-email/confirm', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/verify-email/confirm', requireAuth, authRateLimiter, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const candidate = String(req.body?.code || '').trim();
-  const entry = emailVerificationCodes.get(req.user!.id);
-  if (!entry || entry.expiresAt < Date.now() || entry.code !== candidate) {
+  if (!candidate) {
+    res.status(400).json({ error: 'Verification code is required.' });
+    return;
+  }
+  const tokenHash = hashToken(`verify:${req.user!.id}:${candidate}`);
+  const record = await prisma.verificationToken.findUnique({ where: { tokenHash } });
+  if (
+    !record ||
+    record.userId !== req.user!.id ||
+    record.purpose !== 'EMAIL_VERIFY' ||
+    record.usedAt !== null ||
+    record.expiresAt < new Date()
+  ) {
     res.status(400).json({ error: 'Invalid or expired verification code.' });
     return;
   }
-  await prisma.user.updateMany({
-    where: { id: req.user!.id },
-    data: { isEmailVerified: true },
-  });
-  emailVerificationCodes.delete(req.user!.id);
+
+  await prisma.$transaction([
+    prisma.user.updateMany({
+      where: { id: req.user!.id },
+      data: { isEmailVerified: true },
+    }),
+    prisma.verificationToken.update({
+      where: { id: record.id },
+      data: { usedAt: new Date() },
+    }),
+  ]);
+
   await logAudit(req.user!.id, 'EMAIL_VERIFIED', 'USER', req.user!.id, {}, req.ip);
   const me = await serializeUserMe(req.user!.id);
   res.json({ ok: true, user: me });
-});
+}));
 
-router.post('/onboarding', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/onboarding', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const { displayName, bio, location, followUserIds } = req.body || {};
   const onboardingPatch = {
     ...(displayName ? { displayName: String(displayName).trim().slice(0, 60) } : {}),
@@ -456,24 +456,33 @@ router.post('/onboarding', requireAuth, async (req: AuthedRequest, res: Response
       ...onboardingPatch,
     },
   });
-  if (Array.isArray(followUserIds)) {
-    for (const targetId of followUserIds.slice(0, 10)) {
-      if (typeof targetId === 'string' && targetId !== req.user!.id) {
-        await prisma.follow
-          .upsert({
-            where: { followerId_followingId: { followerId: req.user!.id, followingId: targetId } },
-            update: {},
-            create: { followerId: req.user!.id, followingId: targetId },
-          })
-          .catch(() => {});
+  if (Array.isArray(followUserIds) && followUserIds.length > 0) {
+    const candidateIds = followUserIds
+      .filter((id): id is string => typeof id === 'string' && id !== req.user!.id)
+      .slice(0, 10);
+    if (candidateIds.length > 0) {
+      const validTargets = await prisma.user.findMany({
+        where: { id: { in: candidateIds }, isSuspended: false, isDeactivated: false },
+        select: { id: true, profile: { select: { isPrivate: true } } },
+      });
+      for (const target of validTargets) {
+        if (!target.profile?.isPrivate) {
+          await prisma.follow
+            .upsert({
+              where: { followerId_followingId: { followerId: req.user!.id, followingId: target.id } },
+              update: {},
+              create: { followerId: req.user!.id, followingId: target.id },
+            })
+            .catch(() => {});
+        }
       }
     }
   }
   const me = await serializeUserMe(req.user!.id);
   res.json({ user: me });
-});
+}));
 
-router.post('/2fa/setup', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/2fa/setup', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
   if (!user) {
     res.status(404).json({ error: 'User not found.' });
@@ -487,9 +496,9 @@ router.post('/2fa/setup', requireAuth, async (req: AuthedRequest, res: Response)
   const otpauthUrl = getOtpAuthUri(user.username, secret);
   const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
   res.json({ secret, otpauthUrl, qrDataUrl });
-});
+}));
 
-router.post('/2fa/verify', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/2fa/verify', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const { code } = req.body || {};
   const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
   if (!user?.twoFactorSecret) {
@@ -503,9 +512,9 @@ router.post('/2fa/verify', requireAuth, async (req: AuthedRequest, res: Response
   await prisma.user.update({ where: { id: user.id }, data: { twoFactorEnabled: true } });
   await logAudit(user.id, 'TWO_FACTOR_ENABLED', 'USER', user.id, {}, req.ip);
   res.json({ ok: true, twoFactorEnabled: true });
-});
+}));
 
-router.post('/2fa/disable', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/2fa/disable', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const { password } = req.body || {};
   const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
   if (!user || !verifyPassword(String(password || ''), user.passwordHash)) {
@@ -518,12 +527,13 @@ router.post('/2fa/disable', requireAuth, async (req: AuthedRequest, res: Respons
   });
   await logAudit(user.id, 'TWO_FACTOR_DISABLED', 'USER', user.id, {}, req.ip);
   res.json({ ok: true, twoFactorEnabled: false });
-});
+}));
 
-router.post('/change-password', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/change-password', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const { currentPassword, newPassword } = req.body || {};
-  if (!newPassword || String(newPassword).length < 8) {
-    res.status(400).json({ error: 'New password must be at least 8 characters.' });
+  const strength = validatePasswordStrength(String(newPassword || ''));
+  if (!strength.valid) {
+    res.status(400).json({ error: strength.reason });
     return;
   }
   const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
@@ -531,15 +541,20 @@ router.post('/change-password', requireAuth, async (req: AuthedRequest, res: Res
     res.status(401).json({ error: 'Current password is incorrect.' });
     return;
   }
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { passwordHash: hashPassword(String(newPassword)), mustChangePassword: false },
-  });
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: hashPassword(String(newPassword)), mustChangePassword: false },
+    }),
+    prisma.session.deleteMany({
+      where: { userId: user.id, id: { not: req.user!.sessionId } },
+    }),
+  ]);
   await logAudit(user.id, 'PASSWORD_CHANGED', 'USER', user.id, {}, req.ip);
   res.json({ ok: true });
-});
+}));
 
-router.get('/sessions', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/sessions', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const sessions = await prisma.session.findMany({
     where: { userId: req.user!.id, expiresAt: { gt: new Date() } },
     orderBy: { lastUsedAt: 'desc' },
@@ -554,26 +569,26 @@ router.get('/sessions', requireAuth, async (req: AuthedRequest, res: Response) =
       isCurrent: s.id === req.user!.sessionId,
     })),
   });
-});
+}));
 
-router.delete('/sessions/:sessionId', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.delete('/sessions/:sessionId', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   await prisma.session.deleteMany({
     where: { id: String(req.params.sessionId), userId: req.user!.id },
   });
   res.json({ ok: true });
-});
+}));
 
-router.post('/logout', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/logout', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   await prisma.session.deleteMany({ where: { id: req.user!.sessionId } });
   clearSessionCookie(req, res);
   res.json({ ok: true });
-});
+}));
 
-router.post('/logout-all', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/logout-all', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   await prisma.session.deleteMany({ where: { userId: req.user!.id } });
   clearSessionCookie(req, res);
   await logAudit(req.user!.id, 'LOGOUT_ALL_DEVICES', 'USER', req.user!.id, {}, req.ip);
   res.json({ ok: true });
-});
+}));
 
 export default router;

@@ -1,20 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Check, KeyRound, Lock, Mail, Moon, Phone, Shield, Sparkles, Sun, UserPlus } from 'lucide-react';
+import { Check, KeyRound, Lock, Mail, Moon, Phone, Shield, Sparkles, Sun, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { useTheme } from '../../context/ThemeContext';
 import { apiFetch } from '../../lib/api';
 import { CurrentUser } from '../../types';
-import { Avatar, GlassModal, VerifiedBadge } from '../ui/Primitives';
+import { Avatar, GlassModal } from '../ui/Primitives';
 
-interface DemoAccount {
+interface SuggestedAccount {
   id: string;
   username: string;
-  role: string;
   displayName: string;
   avatarUrl: string;
-  bio: string;
-  isVerified: boolean;
+}
+
+interface BootstrapStatus {
+  setupRequired: boolean;
+  locked: boolean;
+  envConfigured: boolean;
+  setupTokenRequired: boolean;
+  isDevelopment: boolean;
 }
 
 export function AuthPages({
@@ -28,9 +33,7 @@ export function AuthPages({
   const { navigate } = useRouter();
   const { resolvedTheme, toggleTheme } = useTheme();
 
-  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
-  const [adminClaimed, setAdminClaimed] = useState(false);
-  const [adminPasscodeConfigured, setAdminPasscodeConfigured] = useState(false);
+  const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
 
   // Login state
   const [identifier, setIdentifier] = useState('');
@@ -48,29 +51,42 @@ export function AuthPages({
   const [acceptTerms, setAcceptTerms] = useState(true);
   const [usernameCheck, setUsernameCheck] = useState<{ available: boolean; reason: string } | null>(null);
 
-  // Modals
+  // Forgot password modal
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetIdentifier, setResetIdentifier] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [newResetPassword, setNewResetPassword] = useState('');
   const [resetStep, setResetStep] = useState<1 | 2>(1);
 
-  const [adminModalOpen, setAdminModalOpen] = useState(false);
-  const [adminUsername, setAdminUsername] = useState('admin');
-  const [adminPassword, setAdminPassword] = useState('');
-  const [adminPasscode, setAdminPasscode] = useState('');
+  // Initial administrator setup modal (one-time bootstrap when no active admin credentials exist)
+  const [setupModalOpen, setSetupModalOpen] = useState(false);
+  const [setupEmail, setSetupEmail] = useState('');
+  const [setupUsername, setSetupUsername] = useState('admin');
+  const [setupDisplayName, setSetupDisplayName] = useState('Platform Administrator');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupToken, setSetupToken] = useState('');
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [setupError, setSetupError] = useState('');
 
   useEffect(() => {
-    apiFetch<{ accounts: DemoAccount[]; adminClaimed: boolean; adminPasscodeConfigured: boolean }>('/api/auth/demo-accounts')
-      .then((d) => {
-        setDemoAccounts(d.accounts);
-        setAdminClaimed(d.adminClaimed);
-        setAdminPasscodeConfigured(d.adminPasscodeConfigured);
+    let active = true;
+    apiFetch<BootstrapStatus>('/api/auth/bootstrap-status')
+      .then((status) => {
+        if (!active) return;
+        setBootstrapStatus(status);
+        if (status.setupRequired) {
+          setSetupModalOpen(true);
+        }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Unable to verify server bootstrap status.');
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -78,14 +94,21 @@ export function AuthPages({
       setUsernameCheck(null);
       return;
     }
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       apiFetch<{ available: boolean; reason: string }>(
-        `/api/auth/check-username?username=${encodeURIComponent(username.trim())}`
+        `/api/auth/check-username?username=${encodeURIComponent(username.trim())}`,
+        { signal: controller.signal }
       )
         .then(setUsernameCheck)
-        .catch(() => {});
+        .catch(() => {
+          setUsernameCheck(null);
+        });
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [username, mode]);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -106,7 +129,7 @@ export function AuthPages({
         return;
       }
       if (!res.ok) throw new Error(data.error || 'Login failed');
-      loginWithToken(data.token, data.user);
+      loginWithToken(data.token, data.user, data.mediaToken);
       navigate('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed.');
@@ -120,7 +143,7 @@ export function AuthPages({
     setError('');
     setBusy(true);
     try {
-      const data = await apiFetch<{ token: string; user: CurrentUser }>('/api/auth/register', {
+      const data = await apiFetch<{ token: string; mediaToken?: string; user: CurrentUser }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
           username,
@@ -131,7 +154,7 @@ export function AuthPages({
           acceptTerms,
         }),
       });
-      loginWithToken(data.token, data.user);
+      loginWithToken(data.token, data.user, data.mediaToken);
       navigate('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed.');
@@ -140,42 +163,31 @@ export function AuthPages({
     }
   };
 
-  const handleQuickLogin = async (uname: string) => {
-    setError('');
-    setBusy(true);
-    try {
-      const data = await apiFetch<{ token: string; user: CurrentUser }>('/api/auth/quick-login', {
-        method: 'POST',
-        body: JSON.stringify({ username: uname }),
-      });
-      loginWithToken(data.token, data.user);
-      navigate('/');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Quick login failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleClaimAdmin = async (e: React.FormEvent) => {
+  const handleBootstrapAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setSetupError('');
     setBusy(true);
     try {
-      const data = await apiFetch<{ token: string; user: CurrentUser }>('/api/auth/claim-admin', {
-        method: 'POST',
-        body: JSON.stringify({
-          username: adminUsername,
-          password: adminPassword,
-          passcode: adminPasscode || undefined,
-        }),
-      });
-      loginWithToken(data.token, data.user);
-      setAdminModalOpen(false);
-      onToast('Admin session authenticated.');
+      const data = await apiFetch<{ token: string; mediaToken?: string; user: CurrentUser }>(
+        '/api/auth/bootstrap-admin',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: setupEmail,
+            username: setupUsername,
+            displayName: setupDisplayName,
+            password: setupPassword,
+            setupToken: setupToken || undefined,
+          }),
+        }
+      );
+      loginWithToken(data.token, data.user, data.mediaToken);
+      setSetupModalOpen(false);
+      setBootstrapStatus((prev) => (prev ? { ...prev, setupRequired: false, locked: true } : prev));
+      onToast('Administrator account initialized and setup locked.');
       navigate('/admin');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Admin claim failed.');
+      setSetupError(err instanceof Error ? err.message : 'Initial administrator setup failed.');
     } finally {
       setBusy(false);
     }
@@ -202,6 +214,8 @@ export function AuthPages({
         onToast('Password reset complete. Sign in with your new password.');
         setForgotOpen(false);
         setResetStep(1);
+        setResetCode('');
+        setNewResetPassword('');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Reset failed.');
@@ -212,29 +226,30 @@ export function AuthPages({
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Minimal Header */}
+      {/* Header */}
       <header className="glass-panel sticky top-0 z-30 px-6 py-3.5 flex items-center justify-between gap-8">
-        <button type="button" onClick={() => navigate('/login')} className="font-display text-xl font-extrabold tracking-tight flex items-center gap-2 whitespace-nowrap shrink-0">
-          <span className="w-8 h-8 rounded-xl clay-button inline-flex items-center justify-center text-sm font-bold">C</span>
+        <button
+          type="button"
+          onClick={() => navigate('/login')}
+          className="font-display text-xl font-extrabold tracking-tight flex items-center gap-2 whitespace-nowrap shrink-0"
+        >
+          <span className="w-8 h-8 rounded-xl clay-button inline-flex items-center justify-center text-sm font-bold">
+            C
+          </span>
           <span>CONNECT</span>
         </button>
         <div className="flex items-center gap-3 shrink-0">
-          {import.meta.env.DEV && (
-            <button
-              type="button"
-              onClick={() => navigate('/dev/testing')}
-              className="px-3 py-2 rounded-xl text-xs font-semibold clay-secondary text-[#8CCBFF] whitespace-nowrap shrink-0"
-            >
-              Dev Testing
-            </button>
-          )}
           <button
             type="button"
             onClick={toggleTheme}
             aria-label="Toggle theme"
             className="min-w-[40px] min-h-[40px] rounded-xl clay-secondary flex items-center justify-center"
           >
-            {resolvedTheme === 'dark' ? <Sun className="w-4 h-4 text-[#B9A6FF]" /> : <Moon className="w-4 h-4 text-[#6C4CE3]" />}
+            {resolvedTheme === 'dark' ? (
+              <Sun className="w-4 h-4 text-[#B9A6FF]" />
+            ) : (
+              <Moon className="w-4 h-4 text-[#6C4CE3]" />
+            )}
           </button>
           <button
             type="button"
@@ -247,62 +262,39 @@ export function AuthPages({
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-        {/* Left Hero & Quick Demo Access */}
+        {/* Left Hero & First-Time Setup Prompt */}
         <section className="lg:col-span-7 space-y-6">
           <div className="space-y-4">
             <p className="text-sm font-semibold text-[#6C4CE3] dark:text-[#B9A6FF]">
               One platform · Every connection
             </p>
             <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.1] max-w-xl [text-wrap:balance]">
-              Social feeds, real-time chat, reels, and communities owned locally.
+              Social feeds, real-time messaging, reels, and communities.
             </h1>
             <p className="text-base text-[var(--text-secondary)] max-w-xl leading-relaxed">
-              Publish carousels and short videos, talk in private or group rooms with WebRTC calls, and host Discord-style communities—backed by your local SQLite database and server disk storage.
+              Share photo carousels and short-form reels, connect in private or group rooms with WebRTC voice and video calls, and collaborate inside structured communities.
             </p>
           </div>
 
-          {/* Instant Demo Persona Picker */}
-          {demoAccounts.length > 0 && (
-            <div className="clay-surface p-5 space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <h2 className="font-display text-base font-bold">Quick Demo Sign-In</h2>
-                  <p className="text-xs text-[var(--text-secondary)]">Jump directly into a seeded persona with existing posts, stories, chats, and communities.</p>
+          {bootstrapStatus?.setupRequired && (
+            <div className="clay-surface p-5 border border-[#6C4CE3]/40 space-y-3">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <h2 className="font-display text-base font-bold flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-[#8CCBFF]" />
+                    Initial Administrator Setup Required
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    No active administrator password is configured yet. Complete one-time administrator initialization before opening platform access. This action locks permanently once completed.
+                  </p>
                 </div>
-                {(!adminClaimed || adminPasscodeConfigured) && (
-                  <button
-                    type="button"
-                    onClick={() => setAdminModalOpen(true)}
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold clay-secondary flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <Shield className="w-3.5 h-3.5 text-[#8CCBFF]" />
-                    {adminClaimed ? 'Admin Passcode' : 'Claim Admin'}
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {demoAccounts.map((acc) => (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleQuickLogin(acc.username)}
-                    className="text-left p-3 rounded-2xl clay-secondary hover:border-[#6C4CE3]/50 transition-all flex items-center gap-3 group"
-                  >
-                    <Avatar src={acc.avatarUrl} name={acc.displayName} size="md" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-sm truncate">{acc.displayName}</span>
-                        {acc.isVerified && <VerifiedBadge />}
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)] truncate">
-                        @{acc.username} · {acc.role.toLowerCase()}
-                      </p>
-                    </div>
-                    <ArrowRight className="w-4 h-4 text-[var(--text-secondary)] group-hover:text-[#6C4CE3] dark:group-hover:text-[#B9A6FF] shrink-0" />
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  onClick={() => setSetupModalOpen(true)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold clay-button whitespace-nowrap shrink-0"
+                >
+                  Configure Admin
+                </button>
               </div>
             </div>
           )}
@@ -317,7 +309,9 @@ export function AuthPages({
                   {mode === 'login' ? 'Welcome back' : 'Create your account'}
                 </h2>
                 <p className="text-sm text-[var(--text-secondary)] mt-1">
-                  {mode === 'login' ? 'Sign in with username, email, or phone.' : 'Set up your profile on CONNECT.'}
+                  {mode === 'login'
+                    ? 'Sign in with username, email, or phone.'
+                    : 'Set up your profile on CONNECT.'}
                 </p>
               </div>
             </div>
@@ -331,13 +325,15 @@ export function AuthPages({
             {mode === 'login' ? (
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Username, email, or phone</label>
+                  <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                    Username, email, or phone
+                  </label>
                   <input
                     type="text"
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="aria or aria@connect.local"
+                    placeholder="username or you@domain.com"
                     className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:ring-2 focus:ring-[#6C4CE3]"
                   />
                 </div>
@@ -364,7 +360,9 @@ export function AuthPages({
 
                 {needs2FA && (
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[#8CCBFF]">6-Digit Authenticator Code</label>
+                    <label className="block text-xs font-semibold mb-1.5 text-[#8CCBFF]">
+                      6-Digit Authenticator Code
+                    </label>
                     <input
                       type="text"
                       required
@@ -411,7 +409,9 @@ export function AuthPages({
 
                 {contactMode === 'email' ? (
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Email address</label>
+                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                      Email address
+                    </label>
                     <input
                       type="email"
                       required
@@ -423,7 +423,9 @@ export function AuthPages({
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Phone number</label>
+                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                      Phone number
+                    </label>
                     <input
                       type="tel"
                       required
@@ -437,40 +439,50 @@ export function AuthPages({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Username</label>
+                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                      Username
+                    </label>
                     <input
                       type="text"
                       required
                       value={username}
                       onChange={(e) => setUsername(e.target.value.toLowerCase())}
-                      placeholder="alex_studio"
+                      placeholder="your_handle"
                       className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
                     />
                     {usernameCheck && (
-                      <p className={`text-[11px] mt-1 ${usernameCheck.available ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      <p
+                        className={`text-[11px] mt-1 ${
+                          usernameCheck.available ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
                         {usernameCheck.reason}
                       </p>
                     )}
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Display Name</label>
+                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                      Display Name
+                    </label>
                     <input
                       type="text"
                       required
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Alex Rivera"
+                      placeholder="Your Name"
                       className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Password (8+ chars)</label>
+                  <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                    Password (10+ chars: upper, lower, number, symbol)
+                  </label>
                   <input
                     type="password"
                     required
-                    minLength={8}
+                    minLength={10}
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     placeholder="Create a strong password"
@@ -485,7 +497,7 @@ export function AuthPages({
                     onChange={(e) => setAcceptTerms(e.target.checked)}
                     className="mt-0.5 rounded accent-[#6C4CE3]"
                   />
-                  <span>I agree to CONNECT’s Terms of Service and local-first Privacy Policy.</span>
+                  <span>I agree to CONNECT’s Terms of Service and Privacy Policy.</span>
                 </label>
 
                 <button
@@ -518,7 +530,9 @@ export function AuthPages({
         <form onSubmit={handleForgotSubmit} className="space-y-4">
           {resetStep === 1 ? (
             <div>
-              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Username or Email</label>
+              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                Username or Email
+              </label>
               <input
                 type="text"
                 required
@@ -531,7 +545,9 @@ export function AuthPages({
           ) : (
             <>
               <div>
-                <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Verification Code</label>
+                <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                  Verification Code
+                </label>
                 <input
                   type="text"
                   required
@@ -541,11 +557,13 @@ export function AuthPages({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">New Password</label>
+                <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                  New Strong Password (10+ chars)
+                </label>
                 <input
                   type="password"
                   required
-                  minLength={8}
+                  minLength={10}
                   value={newResetPassword}
                   onChange={(e) => setNewResetPassword(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
@@ -554,7 +572,11 @@ export function AuthPages({
             </>
           )}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={() => setForgotOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary">
+            <button
+              type="button"
+              onClick={() => setForgotOpen(false)}
+              className="px-4 py-2 rounded-xl text-sm clay-secondary"
+            >
               Cancel
             </button>
             <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl text-sm font-semibold clay-button">
@@ -564,60 +586,104 @@ export function AuthPages({
         </form>
       </GlassModal>
 
-      {/* First-Run Admin Claim / Passcode Modal */}
+      {/* Initial Administrator One-Time Bootstrap Modal */}
       <GlassModal
-        open={adminModalOpen}
-        onClose={() => setAdminModalOpen(false)}
-        title={adminPasscodeConfigured ? 'Admin Passcode Access' : 'First-Run Admin Claim'}
+        open={setupModalOpen && Boolean(bootstrapStatus?.setupRequired)}
+        onClose={() => setSetupModalOpen(false)}
+        title="Initial Administrator Setup"
       >
-        <form onSubmit={handleClaimAdmin} className="space-y-4">
-          <p className="text-xs text-[var(--text-secondary)]">
-            {adminPasscodeConfigured
-              ? 'Enter your configured server ADMIN_PASSCODE to open the Admin Console.'
-              : 'No administrator account has been claimed yet. Choose your admin username and password (8+ chars) to bootstrap platform administration.'}
+        <form onSubmit={handleBootstrapAdmin} className="space-y-4">
+          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+            Configure your primary administrator account. Once submitted, this setup endpoint locks permanently.
           </p>
+          {setupError && (
+            <div role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs">
+              {setupError}
+            </div>
+          )}
           <div>
-            <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Admin Username</label>
+            <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+              Administrator Email
+            </label>
             <input
-              type="text"
+              type="email"
               required
-              value={adminUsername}
-              onChange={(e) => setAdminUsername(e.target.value.toLowerCase())}
+              value={setupEmail}
+              onChange={(e) => setSetupEmail(e.target.value)}
+              placeholder="admin@yourdomain.com"
               className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
             />
           </div>
-          {adminPasscodeConfigured ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Server Admin Passcode</label>
+              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                Admin Username
+              </label>
               <input
-                type="password"
+                type="text"
                 required
-                value={adminPasscode}
-                onChange={(e) => setAdminPasscode(e.target.value)}
+                value={setupUsername}
+                onChange={(e) => setSetupUsername(e.target.value.toLowerCase())}
                 className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
               />
             </div>
-          ) : (
             <div>
-              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Choose Admin Password</label>
+              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                Display Name
+              </label>
+              <input
+                type="text"
+                required
+                value={setupDisplayName}
+                onChange={(e) => setSetupDisplayName(e.target.value)}
+                className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+              Strong Password (10+ chars, upper/lower/number/symbol)
+            </label>
+            <input
+              type="password"
+              required
+              minLength={10}
+              value={setupPassword}
+              onChange={(e) => setSetupPassword(e.target.value)}
+              placeholder="Enter a strong unique password"
+              className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
+            />
+          </div>
+          {bootstrapStatus?.setupTokenRequired && (
+            <div>
+              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
+                Server Setup Token
+              </label>
               <input
                 type="password"
                 required
-                minLength={8}
-                value={adminPassword}
-                onChange={(e) => setAdminPassword(e.target.value)}
-                placeholder="Minimum 8 characters"
+                value={setupToken}
+                onChange={(e) => setSetupToken(e.target.value)}
+                placeholder="ADMIN_SETUP_TOKEN"
                 className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
               />
             </div>
           )}
           <div className="flex justify-end gap-3 pt-2">
-            <button type="button" onClick={() => setAdminModalOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary">
-              Cancel
+            <button
+              type="button"
+              onClick={() => setSetupModalOpen(false)}
+              className="px-4 py-2 rounded-xl text-sm clay-secondary"
+            >
+              Later
             </button>
-            <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl text-sm font-semibold clay-button flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-xl text-sm font-semibold clay-button flex items-center gap-2"
+            >
               <KeyRound className="w-4 h-4" />
-              {adminPasscodeConfigured ? 'Authenticate Admin' : 'Claim & Enter Admin'}
+              {busy ? 'Initializing...' : 'Initialize & Lock Setup'}
             </button>
           </div>
         </form>
@@ -631,15 +697,18 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
   const [displayName, setDisplayName] = useState(user?.profile?.displayName || '');
   const [bio, setBio] = useState(user?.profile?.bio || '');
   const [location, setLocation] = useState(user?.profile?.location || '');
-  const [suggestions, setSuggestions] = useState<DemoAccount[]>([]);
+  const [suggestions, setSuggestions] = useState<SuggestedAccount[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    apiFetch<{ users: DemoAccount[] }>('/api/users/suggestions')
-      .then((d) => setSuggestions(d.users))
-      .catch(() => {});
-  }, []);
+    if (!user || user.profile?.onboardingDone) return;
+    apiFetch<{ users: SuggestedAccount[] }>('/api/users/suggestions')
+      .then((d) => setSuggestions(d.users || []))
+      .catch(() => {
+        setSuggestions([]);
+      });
+  }, [user]);
 
   if (!user || user.profile?.onboardingDone) return null;
 
@@ -669,7 +738,7 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
       <form onSubmit={finish} className="space-y-4">
         <div className="flex items-center gap-2 text-xs text-[#8CCBFF]">
           <Sparkles className="w-4 h-4" />
-          <span>Personalize your identity and follow a few creators to populate your feed.</span>
+          <span>Personalize your identity to complete onboarding.</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -706,7 +775,7 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
 
         {suggestions.length > 0 && (
           <div className="space-y-2">
-            <label className="block text-xs font-semibold">Suggested Creators</label>
+            <label className="block text-xs font-semibold">Suggested Accounts</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto">
               {suggestions.map((u) => {
                 const picked = selectedIds.includes(u.id);

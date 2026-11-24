@@ -19,17 +19,50 @@ export interface AuthedRequest extends Request {
   sessionToken?: string;
 }
 
+export const PUBLIC_USER_SELECT = {
+  id: true,
+  username: true,
+  isVerified: true,
+  isOnline: true,
+  lastActiveAt: true,
+  profile: {
+    select: {
+      displayName: true,
+      avatarUrl: true,
+      bio: true,
+      isPrivate: true,
+    },
+  },
+} as const;
+
+export function asyncHandler<T extends Request = AuthedRequest>(
+  fn: (req: T, res: Response, next: NextFunction) => Promise<unknown> | unknown
+) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    Promise.resolve(fn(req as T, res, next)).catch(next);
+  };
+}
+
 function isSameOriginCookieRequest(req: Request): boolean {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
-  if (req.headers['x-requested-with']) return true;
   const origin = req.headers.origin;
   const expectedHost = (req.headers['x-forwarded-host'] as string) || req.headers.host;
-  if (!origin || !expectedHost) return false;
-  try {
-    return new URL(origin).host === expectedHost;
-  } catch {
-    return false;
+  if (origin && expectedHost) {
+    try {
+      return new URL(origin).host === expectedHost;
+    } catch {
+      return false;
+    }
   }
+  const referer = req.headers.referer;
+  if (referer && expectedHost) {
+    try {
+      return new URL(referer).host === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+  return Boolean(req.headers['x-requested-with'] === 'XMLHttpRequest');
 }
 
 async function resolveSessionFromToken(rawToken: string): Promise<AuthUser | null> {
@@ -42,10 +75,14 @@ async function resolveSessionFromToken(rawToken: string): Promise<AuthUser | nul
   if (!session || session.expiresAt < new Date()) {
     return null;
   }
-  if (session.user.isSuspended || session.user.isDeactivated) {
+  if (session.user.isSuspended || session.user.isDeactivated || session.user.passwordHash.startsWith('!')) {
     return null;
   }
-  // Update lastUsedAt asynchronously without blocking or throwing P2025 if session was concurrently deleted
+  if (process.env.NODE_ENV === 'production' && session.user.isDevAccount) {
+    return null;
+  }
+
+  // Update lastUsedAt asynchronously without blocking or throwing if session was concurrently deleted
   prisma.session
     .updateMany({ where: { id: session.id }, data: { lastUsedAt: new Date() } })
     .catch(() => {});
@@ -69,8 +106,6 @@ function extractToken(req: Request): { token: string; fromCookie: boolean } {
   const authHeader = req.headers.authorization;
   const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (bearer) return { token: bearer, fromCookie: false };
-  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-  if (queryToken) return { token: queryToken, fromCookie: false };
   const cookies = parseCookieHeader(req.headers.cookie || '');
   const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
   return { token: cookieToken, fromCookie: Boolean(cookieToken) };

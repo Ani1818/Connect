@@ -39,8 +39,8 @@ export function NotificationsView({ onToast }: { onToast: (msg: string) => void 
       ]);
       setNotifications(nRes.notifications);
       setRequests(rRes.requests);
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load notifications.');
     } finally {
       setLoading(false);
     }
@@ -51,32 +51,48 @@ export function NotificationsView({ onToast }: { onToast: (msg: string) => void 
   }, [category]);
 
   const markRead = async (id: string) => {
-    await apiFetch(`/api/notifications/${id}/read`, { method: 'POST' });
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
-    refreshUser();
+    try {
+      await apiFetch(`/api/notifications/${id}/read`, { method: 'POST' });
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+      refreshUser();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to mark notification as read.');
+    }
   };
 
   const markAllRead = async () => {
-    await apiFetch('/api/notifications/read-all', { method: 'POST' });
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    refreshUser();
-    onToast('All notifications marked as read.');
+    try {
+      await apiFetch('/api/notifications/read-all', { method: 'POST' });
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      refreshUser();
+      onToast('All notifications marked as read.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to mark all notifications as read.');
+    }
   };
 
   const deleteNotification = async (id: string) => {
-    await apiFetch(`/api/notifications/${id}`, { method: 'DELETE' });
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
-    refreshUser();
+    try {
+      await apiFetch(`/api/notifications/${id}`, { method: 'DELETE' });
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      refreshUser();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to delete notification.');
+    }
   };
 
   const respondRequest = async (id: string, action: 'accept' | 'reject') => {
-    await apiFetch(`/api/users/follow-requests/${id}/respond`, {
-      method: 'POST',
-      body: JSON.stringify({ action }),
-    });
-    setRequests((prev) => prev.filter((r) => r.id !== id));
-    onToast(action === 'accept' ? 'Follow request accepted.' : 'Follow request declined.');
-    refreshUser();
+    try {
+      await apiFetch(`/api/users/follow-requests/${id}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+      setRequests((prev) => prev.filter((r) => r.id !== id));
+      onToast(action === 'accept' ? 'Follow request accepted.' : 'Follow request declined.');
+      refreshUser();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to respond to follow request.');
+    }
   };
 
   return (

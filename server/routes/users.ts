@@ -1,15 +1,15 @@
 import { Router, Response } from 'express';
 import QRCode from 'qrcode';
 import { prisma } from '../db.js';
-import { AuthedRequest, optionalAuth, requireAuth } from '../middleware.js';
+import { asyncHandler, AuthedRequest, optionalAuth, PUBLIC_USER_SELECT, requireAuth } from '../middleware.js';
 import { emitToUser } from '../realtime.js';
-import { logAudit, sanitizeExternalUrl } from '../security.js';
+import { cleanupUploadedFiles, logAudit, sanitizeExternalUrl } from '../security.js';
 import { createCategoryUploader } from '../storage.js';
 
 const router = Router();
 const uploadProfileMedia = createCategoryUploader('profiles', 10);
 
-router.get('/suggestions', optionalAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/suggestions', optionalAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const viewerId = req.user?.id;
   const excludeIds: string[] = viewerId ? [viewerId] : [];
   if (viewerId) {
@@ -26,6 +26,7 @@ router.get('/suggestions', optionalAuth, async (req: AuthedRequest, res: Respons
       id: { notIn: excludeIds },
       isSuspended: false,
       isDeactivated: false,
+      passwordHash: { not: '!BOOTSTRAP_PENDING!' },
     },
     include: {
       profile: true,
@@ -47,12 +48,12 @@ router.get('/suggestions', optionalAuth, async (req: AuthedRequest, res: Respons
       postsCount: u._count.posts,
     })),
   });
-});
+}));
 
-router.get('/me/follow-requests', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/me/follow-requests', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const requests = await prisma.followRequest.findMany({
     where: { receiverId: req.user!.id, status: 'PENDING' },
-    include: { sender: { include: { profile: true } } },
+    include: { sender: { select: PUBLIC_USER_SELECT } },
     orderBy: { createdAt: 'desc' },
   });
   res.json({
@@ -67,10 +68,14 @@ router.get('/me/follow-requests', requireAuth, async (req: AuthedRequest, res: R
       },
     })),
   });
-});
+}));
 
-router.post('/follow-requests/:requestId/respond', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/follow-requests/:requestId/respond', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const { action } = req.body || {};
+  if (action !== 'accept' && action !== 'reject') {
+    res.status(400).json({ error: 'Action must be "accept" or "reject".' });
+    return;
+  }
   const requestId = String(req.params.requestId);
   const reqRecord = await prisma.followRequest.findUnique({ where: { id: requestId } });
   if (!reqRecord || reqRecord.receiverId !== req.user!.id) {
@@ -101,27 +106,27 @@ router.post('/follow-requests/:requestId/respond', requireAuth, async (req: Auth
     await prisma.followRequest.update({ where: { id: reqRecord.id }, data: { status: 'REJECTED' } });
   }
   res.json({ ok: true });
-});
+}));
 
-router.get('/me/safety-lists', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/me/safety-lists', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const [blocks, mutes, restricts] = await Promise.all([
-    prisma.block.findMany({ where: { blockerId: req.user!.id }, include: { blocked: { include: { profile: true } } } }),
-    prisma.mute.findMany({ where: { muterId: req.user!.id }, include: { muted: { include: { profile: true } } } }),
-    prisma.restrict.findMany({ where: { restricterId: req.user!.id }, include: { restricted: { include: { profile: true } } } }),
+    prisma.block.findMany({ where: { blockerId: req.user!.id }, include: { blocked: { select: PUBLIC_USER_SELECT } } }),
+    prisma.mute.findMany({ where: { muterId: req.user!.id }, include: { muted: { select: PUBLIC_USER_SELECT } } }),
+    prisma.restrict.findMany({ where: { restricterId: req.user!.id }, include: { restricted: { select: PUBLIC_USER_SELECT } } }),
   ]);
   res.json({
     blocked: blocks.map((b) => ({ id: b.blocked.id, username: b.blocked.username, displayName: b.blocked.profile?.displayName })),
     muted: mutes.map((m) => ({ id: m.muted.id, username: m.muted.username, displayName: m.muted.profile?.displayName })),
     restricted: restricts.map((r) => ({ id: r.restricted.id, username: r.restricted.username, displayName: r.restricted.profile?.displayName })),
   });
-});
+}));
 
-router.get('/me/settings', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/me/settings', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const settings = await prisma.userSettings.findUnique({ where: { userId: req.user!.id } });
   res.json({ settings });
-});
+}));
 
-router.patch('/me/settings', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.patch('/me/settings', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const allowed = [
     'theme',
     'accentColor',
@@ -148,9 +153,9 @@ router.patch('/me/settings', requireAuth, async (req: AuthedRequest, res: Respon
     create: { userId: req.user!.id, ...data },
   });
   res.json({ settings });
-});
+}));
 
-router.get('/me/export', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/me/export', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const data = await prisma.user.findUnique({
     where: { id: req.user!.id },
     select: {
@@ -171,9 +176,9 @@ router.get('/me/export', requireAuth, async (req: AuthedRequest, res: Response) 
   await logAudit(req.user!.id, 'DATA_EXPORTED', 'USER', req.user!.id, {}, req.ip);
   res.setHeader('Content-Disposition', `attachment; filename="connect-${req.user!.username}-export.json"`);
   res.json(data);
-});
+}));
 
-router.post('/me/deactivate', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/me/deactivate', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   await prisma.user.updateMany({
     where: { id: req.user!.id },
     data: { isDeactivated: true, deactivatedAt: new Date(), isOnline: false },
@@ -181,15 +186,24 @@ router.post('/me/deactivate', requireAuth, async (req: AuthedRequest, res: Respo
   await prisma.session.deleteMany({ where: { userId: req.user!.id } });
   await logAudit(req.user!.id, 'ACCOUNT_DEACTIVATED', 'USER', req.user!.id, {}, req.ip);
   res.json({ ok: true });
-});
+}));
 
-router.delete('/me/account', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.delete('/me/account', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  if (req.user!.role === 'ADMIN') {
+    const otherAdmins = await prisma.user.count({
+      where: { role: 'ADMIN', id: { not: req.user!.id }, isSuspended: false },
+    });
+    if (otherAdmins === 0) {
+      res.status(400).json({ error: 'Cannot delete the sole active administrator account.' });
+      return;
+    }
+  }
   await logAudit(req.user!.id, 'ACCOUNT_DELETED', 'USER', req.user!.id, { username: req.user!.username }, req.ip);
   await prisma.user.deleteMany({ where: { id: req.user!.id } });
   res.json({ ok: true });
-});
+}));
 
-router.patch('/me/profile', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.patch('/me/profile', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const { username, displayName, bio, website, location, isPrivate } = req.body || {};
 
   let updatedUsername = req.user!.username;
@@ -228,37 +242,49 @@ router.patch('/me/profile', requireAuth, async (req: AuthedRequest, res: Respons
     },
   });
   res.json({ profile, username: updatedUsername });
-});
+}));
 
-router.post('/me/avatar', requireAuth, uploadProfileMedia.single('file'), async (req: AuthedRequest, res: Response) => {
-  if (!req.file) {
-    res.status(400).json({ error: 'No image file uploaded.' });
-    return;
+router.post('/me/avatar', requireAuth, uploadProfileMedia.single('file'), asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const file = req.file;
+  try {
+    if (!file) {
+      res.status(400).json({ error: 'No image file uploaded.' });
+      return;
+    }
+    const url = `/api/media/profiles/${file.filename}`;
+    const profile = await prisma.profile.upsert({
+      where: { userId: req.user!.id },
+      update: { avatarUrl: url },
+      create: { userId: req.user!.id, displayName: req.user!.username, avatarUrl: url },
+    });
+    res.json({ avatarUrl: url, profile });
+  } catch (err) {
+    cleanupUploadedFiles(file);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update avatar.' });
   }
-  const url = `/api/media/profiles/${req.file.filename}`;
-  const profile = await prisma.profile.upsert({
-    where: { userId: req.user!.id },
-    update: { avatarUrl: url },
-    create: { userId: req.user!.id, displayName: req.user!.username, avatarUrl: url },
-  });
-  res.json({ avatarUrl: url, profile });
-});
+}));
 
-router.post('/me/cover', requireAuth, uploadProfileMedia.single('file'), async (req: AuthedRequest, res: Response) => {
-  if (!req.file) {
-    res.status(400).json({ error: 'No image file uploaded.' });
-    return;
+router.post('/me/cover', requireAuth, uploadProfileMedia.single('file'), asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const file = req.file;
+  try {
+    if (!file) {
+      res.status(400).json({ error: 'No image file uploaded.' });
+      return;
+    }
+    const url = `/api/media/profiles/${file.filename}`;
+    const profile = await prisma.profile.upsert({
+      where: { userId: req.user!.id },
+      update: { coverUrl: url },
+      create: { userId: req.user!.id, displayName: req.user!.username, coverUrl: url },
+    });
+    res.json({ coverUrl: url, profile });
+  } catch (err) {
+    cleanupUploadedFiles(file);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update cover.' });
   }
-  const url = `/api/media/profiles/${req.file.filename}`;
-  const profile = await prisma.profile.upsert({
-    where: { userId: req.user!.id },
-    update: { coverUrl: url },
-    create: { userId: req.user!.id, displayName: req.user!.username, coverUrl: url },
-  });
-  res.json({ coverUrl: url, profile });
-});
+}));
 
-router.get('/:username', optionalAuth, async (req: AuthedRequest, res: Response) => {
+router.get('/:username', optionalAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const username = String(req.params.username || '').trim().toLowerCase();
   const user = await prisma.user.findUnique({
     where: { username },
@@ -276,7 +302,7 @@ router.get('/:username', optionalAuth, async (req: AuthedRequest, res: Response)
       },
     },
   });
-  if (!user || user.isSuspended || user.isDeactivated) {
+  if (!user || user.isSuspended || user.isDeactivated || user.passwordHash.startsWith('!')) {
     res.status(404).json({ error: 'Profile not found.' });
     return;
   }
@@ -315,15 +341,15 @@ router.get('/:username', optionalAuth, async (req: AuthedRequest, res: Response)
   const qrDataUrl = await QRCode.toDataURL(profileShareUrl);
 
   const postInclude = {
-    author: { include: { profile: true } },
-    collaborator: { include: { profile: true } },
+    author: { select: PUBLIC_USER_SELECT },
+    collaborator: { select: PUBLIC_USER_SELECT },
     media: { orderBy: { orderIndex: 'asc' as const } },
     comments: {
       where: { parentId: null },
       include: {
-        author: { include: { profile: true } },
+        author: { select: PUBLIC_USER_SELECT },
         replies: {
-          include: { author: { include: { profile: true } } },
+          include: { author: { select: PUBLIC_USER_SELECT } },
           orderBy: { createdAt: 'asc' as const },
         },
       },
@@ -375,7 +401,17 @@ router.get('/:username', optionalAuth, async (req: AuthedRequest, res: Response)
             authorId: user.id,
             isDraft: false,
             isArchived: false,
-            ...(isOwner ? {} : { audience: { in: isCloseFriend ? ['PUBLIC', 'FOLLOWERS', 'CLOSE_FRIENDS'] : isFollowing ? ['PUBLIC', 'FOLLOWERS'] : ['PUBLIC'] } }),
+            ...(isOwner
+              ? {}
+              : {
+                  audience: {
+                    in: isCloseFriend
+                      ? ['PUBLIC', 'FOLLOWERS', 'CLOSE_FRIENDS']
+                      : isFollowing
+                      ? ['PUBLIC', 'FOLLOWERS']
+                      : ['PUBLIC'],
+                  },
+                }),
           },
           include: postInclude,
           orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
@@ -429,20 +465,27 @@ router.get('/:username', optionalAuth, async (req: AuthedRequest, res: Response)
       },
       posts: posts.map(formatPostItem),
       reels,
-      savedPosts: saved.map((s) => formatPostItem(s.post)),
+      savedPosts: saved.filter((s) => Boolean(s.post)).map((s) => formatPostItem(s.post)),
     },
   });
-});
+}));
 
-router.post('/:userId/follow', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:userId/follow', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const targetId = String(req.params.userId);
   if (targetId === req.user!.id) {
     res.status(400).json({ error: 'Cannot follow yourself.' });
     return;
   }
   const target = await prisma.user.findUnique({ where: { id: targetId }, include: { profile: true } });
-  if (!target || target.isSuspended) {
+  if (!target || target.isSuspended || target.isDeactivated || target.passwordHash.startsWith('!')) {
     res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+  const blocked = await prisma.block.findFirst({
+    where: { OR: [{ blockerId: req.user!.id, blockedId: targetId }, { blockerId: targetId, blockedId: req.user!.id }] },
+  });
+  if (blocked) {
+    res.status(403).json({ error: 'Cannot follow this user due to block settings.' });
     return;
   }
 
@@ -497,9 +540,9 @@ router.post('/:userId/follow', requireAuth, async (req: AuthedRequest, res: Resp
   });
   emitToUser(targetId, 'notification:new', { type: 'FOLLOW' });
   res.json({ status: 'following' });
-});
+}));
 
-router.post('/:userId/close-friend', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:userId/close-friend', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const targetId = String(req.params.userId);
   const existing = await prisma.follow.findUnique({
     where: { followerId_followingId: { followerId: req.user!.id, followingId: targetId } },
@@ -513,12 +556,17 @@ router.post('/:userId/close-friend', requireAuth, async (req: AuthedRequest, res
     data: { isCloseFriend: !existing.isCloseFriend },
   });
   res.json({ isCloseFriend: updated.isCloseFriend });
-});
+}));
 
-router.post('/:userId/block', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:userId/block', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const targetId = String(req.params.userId);
   if (targetId === req.user!.id) {
     res.status(400).json({ error: 'Cannot block yourself.' });
+    return;
+  }
+  const target = await prisma.user.findUnique({ where: { id: targetId }, select: { id: true } });
+  if (!target) {
+    res.status(404).json({ error: 'User not found.' });
     return;
   }
   await prisma.$transaction([
@@ -532,41 +580,51 @@ router.post('/:userId/block', requireAuth, async (req: AuthedRequest, res: Respo
     }),
   ]);
   res.json({ blocked: true });
-});
+}));
 
-router.delete('/:userId/block', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.delete('/:userId/block', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   await prisma.block.deleteMany({ where: { blockerId: req.user!.id, blockedId: String(req.params.userId) } });
   res.json({ blocked: false });
-});
+}));
 
-router.post('/:userId/mute', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:userId/mute', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const targetId = String(req.params.userId);
+  const target = await prisma.user.findUnique({ where: { id: targetId }, select: { id: true } });
+  if (!target) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
   await prisma.mute.upsert({
     where: { muterId_mutedId: { muterId: req.user!.id, mutedId: targetId } },
     update: {},
     create: { muterId: req.user!.id, mutedId: targetId },
   });
   res.json({ muted: true });
-});
+}));
 
-router.delete('/:userId/mute', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.delete('/:userId/mute', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   await prisma.mute.deleteMany({ where: { muterId: req.user!.id, mutedId: String(req.params.userId) } });
   res.json({ muted: false });
-});
+}));
 
-router.post('/:userId/restrict', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.post('/:userId/restrict', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const targetId = String(req.params.userId);
+  const target = await prisma.user.findUnique({ where: { id: targetId }, select: { id: true } });
+  if (!target) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
   await prisma.restrict.upsert({
     where: { restricterId_restrictedId: { restricterId: req.user!.id, restrictedId: targetId } },
     update: {},
     create: { restricterId: req.user!.id, restrictedId: targetId },
   });
   res.json({ restricted: true });
-});
+}));
 
-router.delete('/:userId/restrict', requireAuth, async (req: AuthedRequest, res: Response) => {
+router.delete('/:userId/restrict', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   await prisma.restrict.deleteMany({ where: { restricterId: req.user!.id, restrictedId: String(req.params.userId) } });
   res.json({ restricted: false });
-});
+}));
 
 export default router;

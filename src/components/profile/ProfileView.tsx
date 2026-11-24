@@ -131,9 +131,13 @@ export function ProfileView({
 
   const handleSafetyAction = async (action: 'block' | 'mute' | 'restrict', active: boolean) => {
     if (!profile) return;
-    await apiFetch(`/api/users/${profile.id}/${action}`, { method: active ? 'DELETE' : 'POST' });
-    onToast(`${action} ${active ? 'removed' : 'applied'}.`);
-    loadProfile();
+    try {
+      await apiFetch(`/api/users/${profile.id}/${action}`, { method: active ? 'DELETE' : 'POST' });
+      onToast(`${action} ${active ? 'removed' : 'applied'}.`);
+      loadProfile();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : `Failed to ${action} user.`);
+    }
   };
 
   const startMessage = async () => {

@@ -48,8 +48,8 @@ export function ReelsView({
     try {
       const data = await apiFetch<{ reels: ReelItem[] }>('/api/reels');
       setReels(data.reels);
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to load reels.');
     }
   };
 
@@ -79,8 +79,8 @@ export function ReelsView({
           r.id === current.id ? { ...r, likedByMe: res.liked, counts: { ...r.counts, likes: res.likesCount } } : r
         )
       );
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update like.');
     }
   };
 
@@ -90,16 +90,20 @@ export function ReelsView({
       const res = await apiFetch<{ saved: boolean }>(`/api/reels/${current.id}/save`, { method: 'POST' });
       setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, savedByMe: res.saved } : r)));
       onToast(res.saved ? 'Reel saved.' : 'Removed from saved reels.');
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update bookmark.');
     }
   };
 
   const shareReel = async () => {
     if (!current) return;
-    await apiFetch(`/api/reels/${current.id}/share`, { method: 'POST' }).catch(() => {});
-    setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, sharesCount: r.sharesCount + 1 } : r)));
-    onToast('Reel link copied!');
+    try {
+      await apiFetch(`/api/reels/${current.id}/share`, { method: 'POST' });
+      setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, sharesCount: r.sharesCount + 1 } : r)));
+      onToast('Reel link copied!');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to share reel.');
+    }
   };
 
   const postComment = async (e: React.FormEvent) => {

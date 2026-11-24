@@ -15,7 +15,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { useSocket } from '../../context/SocketContext';
-import { apiFetch, formatRelativeTime } from '../../lib/api';
+import { apiFetch, formatRelativeTime, safeJsonParse } from '../../lib/api';
 import { Avatar, GlassModal } from '../ui/Primitives';
 
 interface CommunityListItem {
@@ -83,10 +83,14 @@ export function CommunitiesView({
   const [pollO2, setPollO2] = useState('');
 
   const loadCommunities = async () => {
-    const res = await apiFetch<{ communities: CommunityListItem[] }>('/api/communities').catch(() => ({ communities: [] }));
-    setCommunities(res.communities);
-    const target = selectedId || res.communities[0]?.id;
-    if (target) loadDetail(target);
+    try {
+      const res = await apiFetch<{ communities: CommunityListItem[] }>('/api/communities');
+      setCommunities(res.communities);
+      const target = selectedId || res.communities[0]?.id;
+      if (target) loadDetail(target);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load communities.');
+    }
   };
 
   const loadDetail = async (id: string) => {
@@ -95,8 +99,8 @@ export function CommunitiesView({
       setActiveCommunity(res.community);
       const firstChan = res.community.channels.find((c) => c.type !== 'VOICE') || res.community.channels[0];
       if (firstChan) setActiveChannelId(firstChan.id);
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load community details.');
     }
   };
 
@@ -104,8 +108,9 @@ export function CommunitiesView({
     try {
       const res = await apiFetch<{ messages: any[] }>(`/api/communities/channels/${chanId}/messages`);
       setMessages(res.messages);
-    } catch {
+    } catch (err) {
       setMessages([]);
+      onToast(err instanceof Error ? err.message : 'Failed to load channel messages.');
     }
   };
 
@@ -153,25 +158,33 @@ export function CommunitiesView({
   const sendChannelPoll = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeChannelId || !pollQ.trim()) return;
-    await apiFetch(`/api/communities/channels/${activeChannelId}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({
-        content: pollQ,
-        pollQuestion: pollQ,
-        pollOptions: [pollO1 || 'Yes', pollO2 || 'No'],
-      }),
-    });
-    setPollOpen(false);
-    setPollQ('');
-    loadChannelMessages(activeChannelId);
+    try {
+      await apiFetch(`/api/communities/channels/${activeChannelId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          content: pollQ,
+          pollQuestion: pollQ,
+          pollOptions: [pollO1 || 'Yes', pollO2 || 'No'],
+        }),
+      });
+      setPollOpen(false);
+      setPollQ('');
+      loadChannelMessages(activeChannelId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to create poll.');
+    }
   };
 
   const voteChannelPoll = async (msgId: string, optId: string) => {
-    const res = await apiFetch<{ message: any }>(`/api/communities/channel-messages/${msgId}/vote`, {
-      method: 'POST',
-      body: JSON.stringify({ optionId: optId }),
-    });
-    setMessages((prev) => prev.map((m) => (m.id === msgId ? res.message : m)));
+    try {
+      const res = await apiFetch<{ message: any }>(`/api/communities/channel-messages/${msgId}/vote`, {
+        method: 'POST',
+        body: JSON.stringify({ optionId: optId }),
+      });
+      setMessages((prev) => prev.map((m) => (m.id === msgId ? res.message : m)));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to submit vote.');
+    }
   };
 
   const createCommunity = async (e: React.FormEvent) => {
@@ -240,29 +253,41 @@ export function CommunitiesView({
   const createEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCommunity) return;
-    await apiFetch(`/api/communities/${activeCommunity.id}/events`, {
-      method: 'POST',
-      body: JSON.stringify({ title: eventTitle, description: eventDesc, startsAt: eventWhen || undefined }),
-    });
-    setCreateEventOpen(false);
-    setEventTitle('');
-    setEventDesc('');
-    loadDetail(activeCommunity.id);
+    try {
+      await apiFetch(`/api/communities/${activeCommunity.id}/events`, {
+        method: 'POST',
+        body: JSON.stringify({ title: eventTitle, description: eventDesc, startsAt: eventWhen || undefined }),
+      });
+      setCreateEventOpen(false);
+      setEventTitle('');
+      setEventDesc('');
+      loadDetail(activeCommunity.id);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to schedule event.');
+    }
   };
 
   const toggleRsvp = async (eventId: string) => {
-    await apiFetch(`/api/communities/events/${eventId}/rsvp`, { method: 'POST' });
-    if (activeCommunity) loadDetail(activeCommunity.id);
+    try {
+      await apiFetch(`/api/communities/events/${eventId}/rsvp`, { method: 'POST' });
+      if (activeCommunity) loadDetail(activeCommunity.id);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update RSVP.');
+    }
   };
 
   const changeRole = async (targetUserId: string, role: 'MODERATOR' | 'MEMBER') => {
     if (!activeCommunity) return;
-    await apiFetch(`/api/communities/${activeCommunity.id}/members/${targetUserId}/role`, {
-      method: 'PATCH',
-      body: JSON.stringify({ role }),
-    });
-    loadDetail(activeCommunity.id);
-    onToast('Member role updated.');
+    try {
+      await apiFetch(`/api/communities/${activeCommunity.id}/members/${targetUserId}/role`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role }),
+      });
+      loadDetail(activeCommunity.id);
+      onToast('Member role updated.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update member role.');
+    }
   };
 
   const channelIcon = (type: string) => {
@@ -411,7 +436,7 @@ export function CommunitiesView({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {activeCommunity.events.map((ev) => {
-                  const rsvps: string[] = JSON.parse(ev.rsvpUserIdsJson || '[]');
+                  const rsvps = safeJsonParse<string[]>(ev.rsvpUserIdsJson, []);
                   const going = user ? rsvps.includes(user.id) : false;
                   return (
                     <div key={ev.id} className="clay-surface p-5 space-y-3">
@@ -514,7 +539,10 @@ export function CommunitiesView({
                   ) : (
                     messages.map((m) => {
                       const poll = m.pollJson
-                        ? (JSON.parse(m.pollJson) as { question: string; options: { id: string; label: string; voterIds: string[] }[] })
+                        ? safeJsonParse<{ question: string; options: { id: string; label: string; voterIds: string[] }[] } | null>(
+                            m.pollJson,
+                            null
+                          )
                         : null;
                       return (
                         <div key={m.id} className="flex items-start gap-3 p-2.5 rounded-2xl hover:bg-black/5 dark:hover:bg-white/5">
@@ -612,7 +640,7 @@ export function CommunitiesView({
                 type="text"
                 value={inviteJoinCode}
                 onChange={(e) => setInviteJoinCode(e.target.value)}
-                placeholder="e.g. ds-guild"
+                placeholder="Enter invite code"
                 className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
               />
               <button type="button" onClick={joinByInvite} className="px-4 py-2 rounded-xl clay-secondary text-xs font-semibold">

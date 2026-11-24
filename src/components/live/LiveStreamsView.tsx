@@ -16,9 +16,13 @@ export function LiveStreamsView({ onToast }: { onToast: (msg: string) => void })
   const [category, setCategory] = useState('Creative');
 
   const loadStreams = async () => {
-    const res = await apiFetch<{ streams: any[] }>('/api/live').catch(() => ({ streams: [] }));
-    setStreams(res.streams);
-    if (!activeStream && res.streams[0]) setActiveStream(res.streams[0]);
+    try {
+      const res = await apiFetch<{ streams: any[] }>('/api/live');
+      setStreams(res.streams);
+      if (!activeStream && res.streams[0]) setActiveStream(res.streams[0]);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load live streams.');
+    }
   };
 
   useEffect(() => {
@@ -70,19 +74,27 @@ export function LiveStreamsView({ onToast }: { onToast: (msg: string) => void })
   const sendComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeStream || !commentText.trim()) return;
-    await apiFetch(`/api/live/${activeStream.id}/comments`, {
-      method: 'POST',
-      body: JSON.stringify({ content: commentText }),
-    });
-    setCommentText('');
+    try {
+      await apiFetch(`/api/live/${activeStream.id}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ content: commentText }),
+      });
+      setCommentText('');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to send comment.');
+    }
   };
 
   const endStream = async () => {
     if (!activeStream) return;
-    await apiFetch(`/api/live/${activeStream.id}/end`, { method: 'POST' });
-    setActiveStream(null);
-    loadStreams();
-    onToast('Live stream ended.');
+    try {
+      await apiFetch(`/api/live/${activeStream.id}/end`, { method: 'POST' });
+      setActiveStream(null);
+      loadStreams();
+      onToast('Live stream ended.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to end live stream.');
+    }
   };
 
   return (

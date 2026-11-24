@@ -23,7 +23,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { useSocket } from '../../context/SocketContext';
-import { apiFetch, formatBytes, formatRelativeTime, mediaUrl } from '../../lib/api';
+import { apiFetch, formatBytes, formatRelativeTime, mediaUrl, safeJsonParse } from '../../lib/api';
 import { ChatMessage, ConversationSummary } from '../../types';
 import { Avatar, GlassModal } from '../ui/Primitives';
 
@@ -85,8 +85,8 @@ export function MessengerView({ onToast }: { onToast: (msg: string) => void }) {
       if (!activeId && data.conversations[0]) {
         setActiveId(data.conversations[0].id);
       }
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load conversations.');
     }
   };
 
@@ -97,8 +97,8 @@ export function MessengerView({ onToast }: { onToast: (msg: string) => void }) {
       );
       setMessages(data.messages);
       await apiFetch(`/api/messages/conversations/${convId}/read`, { method: 'POST' });
-    } catch {
-      // Ignore
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load messages.');
     }
   };
 
@@ -171,26 +171,30 @@ export function MessengerView({ onToast }: { onToast: (msg: string) => void }) {
     if (!activeId || !msgText.trim()) return;
     socket?.emit('typing:stop', { conversationId: activeId });
 
-    if (editingMsg) {
-      await apiFetch(`/api/messages/messages/${editingMsg.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ content: msgText }),
-      });
-      setEditingMsg(null);
-      setMsgText('');
-      return;
-    }
+    try {
+      if (editingMsg) {
+        await apiFetch(`/api/messages/messages/${editingMsg.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ content: msgText }),
+        });
+        setEditingMsg(null);
+        setMsgText('');
+        return;
+      }
 
-    const res = await apiFetch<{ message: ChatMessage }>(`/api/messages/conversations/${activeId}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({
-        content: msgText,
-        replyToId: replyTo?.id,
-      }),
-    });
-    setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
-    setMsgText('');
-    setReplyTo(null);
+      const res = await apiFetch<{ message: ChatMessage }>(`/api/messages/conversations/${activeId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          content: msgText,
+          replyToId: replyTo?.id,
+        }),
+      });
+      setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
+      setMsgText('');
+      setReplyTo(null);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to send message.');
+    }
   };
 
   const uploadAttachment = async (file: File, kind: 'media' | 'document' | 'voice', durationSec = 0) => {
@@ -236,8 +240,12 @@ export function MessengerView({ onToast }: { onToast: (msg: string) => void }) {
 
   const openNewChatModal = async () => {
     setNewChatOpen(true);
-    const res = await apiFetch<{ users: SimpleUser[] }>('/api/explore').catch(() => ({ users: [] }));
-    setPeopleList(res.users.filter((u) => u.id !== user?.id));
+    try {
+      const res = await apiFetch<{ users: SimpleUser[] }>('/api/explore');
+      setPeopleList(res.users.filter((u) => u.id !== user?.id));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load people.');
+    }
   };
 
   const createConversation = async (targetId?: string) => {
@@ -272,70 +280,102 @@ export function MessengerView({ onToast }: { onToast: (msg: string) => void }) {
   const sendPoll = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeId || !pollQuestion.trim()) return;
-    await apiFetch(`/api/messages/conversations/${activeId}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({
-        msgType: 'POLL',
-        content: pollQuestion,
-        pollQuestion,
-        pollOptions: [pollOpt1 || 'Option A', pollOpt2 || 'Option B'],
-      }),
-    });
-    setPollOpen(false);
-    setPollQuestion('');
-    setPollOpt1('');
-    setPollOpt2('');
-    loadMessages(activeId);
+    try {
+      await apiFetch(`/api/messages/conversations/${activeId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          msgType: 'POLL',
+          content: pollQuestion,
+          pollQuestion,
+          pollOptions: [pollOpt1 || 'Option A', pollOpt2 || 'Option B'],
+        }),
+      });
+      setPollOpen(false);
+      setPollQuestion('');
+      setPollOpt1('');
+      setPollOpt2('');
+      loadMessages(activeId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to create poll.');
+    }
   };
 
   const votePoll = async (messageId: string, optionId: string) => {
-    const res = await apiFetch<{ message: ChatMessage }>(`/api/messages/messages/${messageId}/poll-vote`, {
-      method: 'POST',
-      body: JSON.stringify({ optionId }),
-    });
-    setMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
+    try {
+      const res = await apiFetch<{ message: ChatMessage }>(`/api/messages/messages/${messageId}/poll-vote`, {
+        method: 'POST',
+        body: JSON.stringify({ optionId }),
+      });
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to submit vote.');
+    }
   };
 
   const togglePinMsg = async (messageId: string) => {
-    await apiFetch(`/api/messages/messages/${messageId}/pin`, { method: 'POST' });
-    if (activeId) loadMessages(activeId);
+    try {
+      await apiFetch(`/api/messages/messages/${messageId}/pin`, { method: 'POST' });
+      if (activeId) loadMessages(activeId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update pin.');
+    }
   };
 
   const reactMsg = async (messageId: string, emoji: string) => {
-    await apiFetch(`/api/messages/messages/${messageId}/react`, {
-      method: 'POST',
-      body: JSON.stringify({ emoji }),
-    });
+    try {
+      await apiFetch(`/api/messages/messages/${messageId}/react`, {
+        method: 'POST',
+        body: JSON.stringify({ emoji }),
+      });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to react to message.');
+    }
   };
 
   const deleteMsg = async (messageId: string) => {
-    await apiFetch(`/api/messages/messages/${messageId}`, { method: 'DELETE' });
+    try {
+      await apiFetch(`/api/messages/messages/${messageId}`, { method: 'DELETE' });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to delete message.');
+    }
   };
 
   const forwardToConversation = async (targetConvId: string) => {
     if (!forwardMsg) return;
-    await apiFetch(`/api/messages/conversations/${targetConvId}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({ content: forwardMsg.content, forwardedFromId: forwardMsg.id }),
-    });
-    setForwardMsg(null);
-    onToast('Message forwarded.');
+    try {
+      await apiFetch(`/api/messages/conversations/${targetConvId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ content: forwardMsg.content, forwardedFromId: forwardMsg.id }),
+      });
+      setForwardMsg(null);
+      onToast('Message forwarded.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to forward message.');
+    }
   };
 
   const updateChatPref = async (patch: Record<string, unknown>) => {
     if (!activeId) return;
-    await apiFetch(`/api/messages/conversations/${activeId}/preferences`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    loadConversations();
-    onToast('Chat preferences updated.');
+    try {
+      await apiFetch(`/api/messages/conversations/${activeId}/preferences`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      loadConversations();
+      onToast('Chat preferences updated.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update chat preferences.');
+    }
   };
 
   const loadCallHistory = async () => {
     setCallHistoryOpen(true);
-    const res = await apiFetch<{ calls: any[] }>('/api/messages/calls/history').catch(() => ({ calls: [] }));
-    setCallHistory(res.calls);
+    try {
+      const res = await apiFetch<{ calls: any[] }>('/api/messages/calls/history');
+      setCallHistory(res.calls);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load call history.');
+    }
   };
 
   const pinnedMessages = messages.filter((m) => m.isPinned && !m.isDeleted);
@@ -554,7 +594,10 @@ export function MessengerView({ onToast }: { onToast: (msg: string) => void }) {
                 }
 
                 const poll = m.pollDataJson
-                  ? (JSON.parse(m.pollDataJson) as { question: string; options: { id: string; label: string; voterIds: string[] }[] })
+                  ? safeJsonParse<{ question: string; options: { id: string; label: string; voterIds: string[] }[] } | null>(
+                      m.pollDataJson,
+                      null
+                    )
                   : null;
 
                 return (
@@ -847,7 +890,7 @@ export function MessengerView({ onToast }: { onToast: (msg: string) => void }) {
                 type="text"
                 value={inviteCodeInput}
                 onChange={(e) => setInviteCodeInput(e.target.value)}
-                placeholder="Enter group invite code (e.g. studio-core-2026)"
+                placeholder="Enter group invite code"
                 className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
               />
               <button type="button" onClick={() => createConversation()} className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold">

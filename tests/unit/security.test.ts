@@ -10,17 +10,33 @@ import {
   parseCookieHeader,
   resolveSafeBackupPath,
   resolveSafeStoragePath,
+  safeJsonParse,
   sanitizeExternalUrl,
+  signMediaAccessToken,
+  signUserMediaSessionToken,
+  validatePasswordStrength,
+  verifyMediaAccessToken,
   verifyPassword,
   verifyTotpCode,
+  verifyUserMediaSessionToken,
 } from '../../server/security.js';
 
 describe('Security & Path Confinement Unit Tests', () => {
   it('hashes passwords with bcrypt and verifies valid/invalid passwords', () => {
-    const hash = hashPassword('MySecurePass@2026');
+    const hash = hashPassword('MySecurePass@2026!');
     expect(hash.startsWith('$2')).toBe(true);
-    expect(verifyPassword('MySecurePass@2026', hash)).toBe(true);
+    expect(verifyPassword('MySecurePass@2026!', hash)).toBe(true);
     expect(verifyPassword('WrongPassword', hash)).toBe(false);
+    expect(verifyPassword('anything', '!BOOTSTRAP_PENDING!')).toBe(false);
+  });
+
+  it('enforces strong password policy and rejects weak/disallowed passwords', () => {
+    expect(validatePasswordStrength('short').valid).toBe(false);
+    expect(validatePasswordStrength('alllowercase123!').valid).toBe(false);
+    expect(validatePasswordStrength('NoDigitsHere!!').valid).toBe(false);
+    expect(validatePasswordStrength('NoSpecialChar123').valid).toBe(false);
+    expect(validatePasswordStrength('Password123!').valid).toBe(false);
+    expect(validatePasswordStrength('V9!mK2#pQ8$zL4@x').valid).toBe(true);
   });
 
   it('supports legacy scrypt password hashes cleanly', () => {
@@ -37,6 +53,16 @@ describe('Security & Path Confinement Unit Tests', () => {
     expect(code).toMatch(/^\d{6}$/);
     expect(verifyTotpCode(secret, code)).toBe(true);
     expect(verifyTotpCode(secret, '000000')).toBe(code === '000000');
+  });
+
+  it('signs and verifies scoped media access tokens cleanly', () => {
+    const mediaTok = signUserMediaSessionToken('user_123');
+    expect(verifyUserMediaSessionToken(mediaTok)).toBe('user_123');
+    expect(verifyUserMediaSessionToken(`${mediaTok}tamper`)).toBeNull();
+
+    const fileTok = signMediaAccessToken('user_456', 'messages', 'att.png');
+    expect(verifyMediaAccessToken(fileTok, 'messages', 'att.png')).toEqual({ userId: 'user_456' });
+    expect(verifyMediaAccessToken(fileTok, 'documents', 'att.png')).toBeNull();
   });
 
   it('sanitizes external URLs and blocks javascript/data schemes', () => {
@@ -61,10 +87,13 @@ describe('Security & Path Confinement Unit Tests', () => {
     expect(resolveSafeBackupPath('notes.txt')).toBeNull();
   });
 
-  it('parses HTTP Cookie headers safely', () => {
+  it('parses HTTP Cookie headers and JSON strings safely', () => {
     const parsed = parseCookieHeader('foo=bar; connect_session=abc%3D123; theme=dark');
     expect(parsed.foo).toBe('bar');
     expect(parsed.connect_session).toBe('abc=123');
     expect(parsed.theme).toBe('dark');
+
+    expect(safeJsonParse('{bad-json', { ok: false })).toEqual({ ok: false });
+    expect(safeJsonParse('{"ok":true}', { ok: false })).toEqual({ ok: true });
   });
 });

@@ -25,14 +25,18 @@ interface CreatorPayload {
 export function CreatorStudioView({ onToast }: { onToast: (msg: string) => void }) {
   const [data, setData] = useState<CreatorPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadAnalytics = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiFetch<CreatorPayload>('/api/creator/analytics');
       setData(res);
-    } catch {
-      // Ignore
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load creator analytics.';
+      setError(msg);
+      onToast(msg);
     } finally {
       setLoading(false);
     }
@@ -43,24 +47,46 @@ export function CreatorStudioView({ onToast }: { onToast: (msg: string) => void 
   }, []);
 
   const publishDraft = async (postId: string) => {
-    await apiFetch(`/api/posts/${postId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isDraft: false }),
-    });
-    onToast('Draft published!');
-    loadAnalytics();
+    try {
+      await apiFetch(`/api/posts/${postId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isDraft: false }),
+      });
+      onToast('Draft published!');
+      loadAnalytics();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to publish draft.');
+    }
   };
 
   const deleteComment = async (commentId: string) => {
-    await apiFetch(`/api/creator/comments/${commentId}`, { method: 'DELETE' });
-    onToast('Comment removed.');
-    loadAnalytics();
+    try {
+      await apiFetch(`/api/creator/comments/${commentId}`, { method: 'DELETE' });
+      onToast('Comment removed.');
+      loadAnalytics();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to remove comment.');
+    }
   };
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="max-w-5xl mx-auto px-4 py-6">
         <div className="clay-surface h-64 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <div className="max-w-5xl mx-auto px-4 py-6">
+        <div className="clay-surface p-8 text-center space-y-3">
+          <p className="font-display text-lg font-bold">Unable to load Creator Studio</p>
+          <p className="text-sm text-[var(--text-secondary)]">{error || 'Please try again.'}</p>
+          <button type="button" onClick={loadAnalytics} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold">
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
