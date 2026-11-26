@@ -1,8 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Hash, Search, Trash2, Users } from 'lucide-react';
+import {
+  Compass,
+  Film,
+  Flame,
+  FileText,
+  Hash,
+  History,
+  LayoutGrid,
+  RefreshCw,
+  Search,
+  Trash2,
+  TrendingUp,
+  Users,
+  Users2,
+} from 'lucide-react';
 import { useRouter } from '../../context/RouterContext';
 import { apiFetch, mediaUrl } from '../../lib/api';
-import { Avatar, VerifiedBadge } from '../ui/Primitives';
+import { Avatar, MediaImage, VerifiedBadge } from '../ui/Primitives';
 
 interface ExplorePayload {
   users: {
@@ -42,7 +56,7 @@ interface ExplorePayload {
   recentSearches: string[];
 }
 
-export function ExploreView() {
+export function ExploreView({ onToast }: { onToast?: (msg: string) => void } = {}) {
   const { searchParams, navigate } = useRouter();
   const initialQ = searchParams.get('q') || '';
   const [query, setQuery] = useState(initialQ);
@@ -65,6 +79,7 @@ export function ExploreView() {
   };
 
   useEffect(() => {
+    setQuery(initialQ);
     runSearch(initialQ);
   }, [initialQ]);
 
@@ -77,15 +92,27 @@ export function ExploreView() {
     try {
       await apiFetch('/api/explore/recent', { method: 'DELETE' });
       setData((prev) => (prev ? { ...prev, recentSearches: [] } : prev));
+      onToast?.('Search history cleared.');
     } catch (err) {
-      console.error('Failed to clear search history:', err);
+      onToast?.(err instanceof Error ? err.message : 'Failed to clear search history.');
     }
   };
 
+  const filterTabs: { id: 'all' | 'people' | 'posts' | 'reels' | 'communities'; label: string; icon: React.ReactNode }[] = [
+    { id: 'all', label: 'All', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+    { id: 'people', label: 'People', icon: <Users className="w-3.5 h-3.5" /> },
+    { id: 'posts', label: 'Posts', icon: <FileText className="w-3.5 h-3.5" /> },
+    { id: 'reels', label: 'Reels', icon: <Film className="w-3.5 h-3.5" /> },
+    { id: 'communities', label: 'Communities', icon: <Users2 className="w-3.5 h-3.5" /> },
+  ];
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-      <div className="space-y-2">
-        <h1 className="font-display text-2xl font-bold tracking-tight">Explore & Discovery</h1>
+      <div className="space-y-1.5">
+        <h1 className="font-display text-2xl font-bold tracking-tight flex items-center gap-2.5">
+          <Compass className="w-6 h-6 text-[#B9A6FF]" />
+          <span>Explore & Discovery</span>
+        </h1>
         <p className="text-sm text-[var(--text-secondary)]">Search people, hashtags, posts, reels, and communities across CONNECT.</p>
       </div>
 
@@ -100,8 +127,9 @@ export function ExploreView() {
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:ring-2 focus:ring-[#6C4CE3]"
           />
         </div>
-        <button type="submit" className="px-5 py-2.5 rounded-xl clay-button text-sm font-semibold">
-          Search
+        <button type="submit" className="px-5 py-2.5 rounded-xl clay-button text-sm font-semibold flex items-center gap-1.5">
+          <Search className="w-4 h-4" />
+          <span>Search</span>
         </button>
       </form>
 
@@ -109,7 +137,9 @@ export function ExploreView() {
       {data && data.recentSearches.length > 0 && (
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap text-xs">
-            <span className="text-[var(--text-secondary)]">Recent:</span>
+            <span className="text-[var(--text-secondary)] flex items-center gap-1">
+              <History className="w-3.5 h-3.5" /> Recent:
+            </span>
             {data.recentSearches.map((item) => (
               <button
                 key={item}
@@ -132,16 +162,17 @@ export function ExploreView() {
 
       {/* Filter Tabs */}
       <div className="flex items-center gap-1 p-1 rounded-2xl clay-secondary w-fit overflow-x-auto max-w-full">
-        {(['all', 'people', 'posts', 'reels', 'communities'] as const).map((t) => (
+        {filterTabs.map((t) => (
           <button
-            key={t}
+            key={t.id}
             type="button"
-            onClick={() => setTab(t)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold capitalize whitespace-nowrap ${
-              tab === t ? 'clay-button' : 'text-[var(--text-secondary)]'
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
+              tab === t.id ? 'clay-button' : 'text-[var(--text-secondary)]'
             }`}
           >
-            {t}
+            {t.icon}
+            <span>{t.label}</span>
           </button>
         ))}
       </div>
@@ -154,10 +185,11 @@ export function ExploreView() {
         </div>
       ) : error || !data ? (
         <div className="clay-surface p-8 text-center space-y-3">
+          <Compass className="w-9 h-9 text-[var(--text-secondary)] mx-auto" />
           <p className="font-display text-lg font-bold">Unable to load Explore</p>
           <p className="text-sm text-[var(--text-secondary)]">{error || 'Please try again.'}</p>
-          <button type="button" onClick={() => runSearch(query)} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold">
-            Retry
+          <button type="button" onClick={() => runSearch(query)} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold inline-flex items-center gap-1.5">
+            <RefreshCw className="w-3.5 h-3.5" /> Retry
           </button>
         </div>
       ) : (
@@ -165,7 +197,10 @@ export function ExploreView() {
           {/* Hashtags */}
           {tab === 'all' && data.hashtags.length > 0 && (
             <section className="space-y-3">
-              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)]">Trending Hashtags</h2>
+              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-[#B9A6FF]" />
+                <span>Trending Hashtags</span>
+              </h2>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {data.hashtags.map((h) => (
                   <button
@@ -191,7 +226,10 @@ export function ExploreView() {
           {/* People */}
           {(tab === 'all' || tab === 'people') && (
             <section className="space-y-3">
-              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)]">People</h2>
+              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-[#8CCBFF]" />
+                <span>People</span>
+              </h2>
               {data.users.length === 0 ? (
                 <p className="text-sm text-[var(--text-secondary)]">No matching users.</p>
               ) : (
@@ -224,7 +262,10 @@ export function ExploreView() {
           {/* Communities */}
           {(tab === 'all' || tab === 'communities') && data.communities.length > 0 && (
             <section className="space-y-3">
-              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)]">Communities</h2>
+              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                <Users2 className="w-4 h-4 text-[#B9A6FF]" />
+                <span>Communities</span>
+              </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {data.communities.map((c) => (
                   <button
@@ -250,7 +291,10 @@ export function ExploreView() {
           {/* Posts */}
           {(tab === 'all' || tab === 'posts') && (
             <section className="space-y-3">
-              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)]">Trending Posts</h2>
+              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                <Flame className="w-4 h-4 text-[#F3B8D8]" />
+                <span>Trending Posts</span>
+              </h2>
               {data.posts.length === 0 ? (
                 <p className="text-sm text-[var(--text-secondary)]">No matching public posts.</p>
               ) : (
@@ -263,11 +307,11 @@ export function ExploreView() {
                       className="clay-surface overflow-hidden text-left flex flex-col"
                     >
                       {p.media[0] ? (
-                        <img
+                        <MediaImage
                           src={mediaUrl(p.media[0].url)}
                           alt={p.caption.slice(0, 40)}
-                          referrerPolicy="no-referrer"
                           className="w-full h-40 object-cover"
+                          fallbackClassName="w-full h-40"
                         />
                       ) : (
                         <div className="h-40 p-4 flex items-center bg-gradient-to-br from-[#6C4CE3]/20 to-[#8CCBFF]/10">
@@ -291,7 +335,10 @@ export function ExploreView() {
           {/* Reels */}
           {(tab === 'all' || tab === 'reels') && data.reels.length > 0 && (
             <section className="space-y-3">
-              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)]">Reels</h2>
+              <h2 className="font-display text-sm font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                <Film className="w-4 h-4 text-[#8CCBFF]" />
+                <span>Reels</span>
+              </h2>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {data.reels.map((r) => (
                   <button
@@ -301,7 +348,12 @@ export function ExploreView() {
                     className="clay-surface overflow-hidden text-left relative aspect-[9/14] group"
                   >
                     {r.coverUrl ? (
-                      <img src={mediaUrl(r.coverUrl)} alt={r.caption} className="w-full h-full object-cover" />
+                      <MediaImage
+                        src={mediaUrl(r.coverUrl)}
+                        alt={r.caption}
+                        className="w-full h-full object-cover"
+                        fallbackClassName="w-full h-full"
+                      />
                     ) : (
                       <video src={mediaUrl(r.videoUrl)} className="w-full h-full object-cover" muted />
                     )}
@@ -319,3 +371,4 @@ export function ExploreView() {
     </div>
   );
 }
+

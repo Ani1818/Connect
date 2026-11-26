@@ -9,7 +9,7 @@ COPY package*.json bun.lock* ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 COPY prisma ./prisma
-ARG PRISMA_SCHEMA=prisma/schema.postgres.prisma
+ARG PRISMA_SCHEMA=prisma/schema.prisma
 RUN npx prisma generate --schema=${PRISMA_SCHEMA}
 
 COPY . .
@@ -42,4 +42,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -fsS http://127.0.0.1:3000/api/health || exit 1
 
-CMD ["sh", "-c", "npx prisma db push --schema=prisma/schema.postgres.prisma --accept-data-loss=false && node dist/server.mjs"]
+CMD ["sh", "-c", "case \"${DATABASE_URL:-}\" in postgres*) npx prisma db push --schema=prisma/schema.postgres.prisma --skip-generate ;; *) npx prisma migrate deploy --schema=prisma/schema.prisma ;; esac && node dist/server.mjs"]

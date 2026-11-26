@@ -1,8 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   Ban,
+  Bookmark,
   Camera,
+  Check,
+  Copy,
+  Edit3,
   ExternalLink,
+  FileText,
+  Film,
   Flag,
   Globe,
   Lock,
@@ -13,14 +19,16 @@ import {
   Star,
   UserCheck,
   UserPlus,
+  UserX,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
-import { apiFetch, formatRelativeTime, mediaUrl } from '../../lib/api';
+import { apiFetch, copyToClipboard, formatRelativeTime, mediaUrl } from '../../lib/api';
 import { PostItem } from '../../types';
 import { PostCard } from '../feed/PostCard';
-import { Avatar, GlassModal, VerifiedBadge } from '../ui/Primitives';
+import { Avatar, GlassModal, MediaImage, VerifiedBadge } from '../ui/Primitives';
 
 interface ProfileData {
   id: string;
@@ -197,7 +205,8 @@ export function ProfileView({
 
   if (!profile) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-12 text-center clay-surface mt-6">
+      <div className="max-w-3xl mx-auto px-4 py-12 text-center clay-surface mt-6 space-y-2">
+        <UserX className="w-9 h-9 text-[var(--text-secondary)] mx-auto" />
         <p className="font-display text-lg font-bold">User not found</p>
       </div>
     );
@@ -210,7 +219,12 @@ export function ProfileView({
         {/* Cover */}
         <div className="relative h-44 sm:h-52 bg-gradient-to-r from-[#2E2363] via-[#6C4CE3]/50 to-[#8CCBFF]/30">
           {profile.coverUrl && (
-            <img src={mediaUrl(profile.coverUrl)} alt="Cover" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+            <MediaImage
+              src={mediaUrl(profile.coverUrl)}
+              alt="Cover"
+              className="w-full h-full object-cover"
+              fallbackClassName="w-full h-full"
+            />
           )}
           {profile.viewerState.isOwner && (
             <label className="absolute bottom-3 right-3 px-3 py-1.5 rounded-xl glass-panel text-xs font-semibold text-white cursor-pointer flex items-center gap-1.5">
@@ -237,8 +251,8 @@ export function ProfileView({
 
             <div className="flex items-center gap-2 flex-wrap">
               {profile.viewerState.isOwner ? (
-                <button type="button" onClick={() => setEditOpen(true)} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold">
-                  Edit Profile
+                <button type="button" onClick={() => setEditOpen(true)} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold flex items-center gap-1.5">
+                  <Edit3 className="w-3.5 h-3.5" /> Edit Profile
                 </button>
               ) : (
                 <>
@@ -389,16 +403,21 @@ export function ProfileView({
       ) : (
         <>
           <div className="flex items-center gap-1 p-1 rounded-2xl clay-secondary w-fit">
-            {(['posts', 'reels', ...(profile.viewerState.isOwner ? (['saved'] as const) : [])] as const).map((t) => (
+            {([
+              { id: 'posts', label: 'Posts', icon: <FileText className="w-3.5 h-3.5" /> },
+              { id: 'reels', label: 'Reels', icon: <Film className="w-3.5 h-3.5" /> },
+              ...(profile.viewerState.isOwner ? [{ id: 'saved', label: 'Saved', icon: <Bookmark className="w-3.5 h-3.5" /> }] : []),
+            ] as const).map((t) => (
               <button
-                key={t}
+                key={t.id}
                 type="button"
-                onClick={() => setTab(t as any)}
-                className={`px-4 py-1.5 rounded-xl text-xs font-semibold capitalize ${
-                  tab === t ? 'clay-button' : 'text-[var(--text-secondary)]'
+                onClick={() => setTab(t.id as 'posts' | 'reels' | 'saved')}
+                className={`px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 ${
+                  tab === t.id ? 'clay-button' : 'text-[var(--text-secondary)]'
                 }`}
               >
-                {t}
+                {t.icon}
+                <span>{t.label}</span>
               </button>
             ))}
           </div>
@@ -432,7 +451,12 @@ export function ProfileView({
                   className="clay-surface overflow-hidden aspect-[9/14] relative text-left"
                 >
                   {r.coverUrl ? (
-                    <img src={mediaUrl(r.coverUrl)} alt={r.caption} className="w-full h-full object-cover" />
+                    <MediaImage
+                      src={mediaUrl(r.coverUrl)}
+                      alt={r.caption}
+                      className="w-full h-full object-cover"
+                      fallbackClassName="w-full h-full"
+                    />
                   ) : (
                     <video src={mediaUrl(r.videoUrl)} className="w-full h-full object-cover" muted />
                   )}
@@ -466,7 +490,12 @@ export function ProfileView({
       )}
 
       {/* Edit Profile Modal */}
-      <GlassModal open={editOpen} onClose={() => setEditOpen(false)} title="Edit Profile">
+      <GlassModal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title="Edit Profile"
+        titleIcon={<Edit3 className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <form onSubmit={saveProfile} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -525,31 +554,36 @@ export function ProfileView({
             <span>Private account (approve followers manually)</span>
           </label>
           <div className="flex justify-end gap-3 pt-2">
-            <button type="button" onClick={() => setEditOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary">
-              Cancel
+            <button type="button" onClick={() => setEditOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary flex items-center gap-1.5">
+              <X className="w-3.5 h-3.5" /> Cancel
             </button>
-            <button type="submit" className="px-4 py-2 rounded-xl text-sm font-semibold clay-button">
-              Save Profile
+            <button type="submit" className="px-4 py-2 rounded-xl text-sm font-semibold clay-button flex items-center gap-1.5">
+              <Check className="w-3.5 h-3.5" /> Save Profile
             </button>
           </div>
         </form>
       </GlassModal>
 
       {/* QR Code Share Modal */}
-      <GlassModal open={qrOpen} onClose={() => setQrOpen(false)} title={`Share @${profile.username}`}>
+      <GlassModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        title={`Share @${profile.username}`}
+        titleIcon={<QrCode className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <div className="flex flex-col items-center space-y-4 py-2">
           <img src={profile.qrDataUrl} alt="Profile QR Code" className="w-48 h-48 rounded-2xl bg-white p-2" />
           <p className="text-xs text-[var(--text-secondary)]">Scan to open @{profile.username}'s profile on CONNECT.</p>
           <button
             type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(`${window.location.origin}/profile/${profile.username}`);
-              onToast('Profile link copied!');
+            onClick={async () => {
+              const ok = await copyToClipboard(`${window.location.origin}/profile/${profile.username}`);
+              onToast(ok ? 'Profile link copied!' : 'Unable to copy link.');
               setQrOpen(false);
             }}
-            className="px-5 py-2 rounded-xl clay-button text-xs font-semibold"
+            className="px-5 py-2 rounded-xl clay-button text-xs font-semibold flex items-center gap-1.5"
           >
-            Copy Profile Link
+            <Copy className="w-3.5 h-3.5" /> Copy Profile Link
           </button>
         </div>
       </GlassModal>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { PlusSquare, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, Clock, Hash, MessageSquarePlus, PlusSquare, RefreshCw, Sparkles, Users, X } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { PostItem, StoryGroup } from '../../types';
 import { PostCard } from './PostCard';
@@ -43,7 +43,7 @@ export function HomeFeed({
     } finally {
       setLoading(false);
     }
-  }, [tab, activeTag, refreshSignal]);
+  }, [tab, activeTag, refreshSignal, onToast]);
 
   useEffect(() => {
     loadFeed();
@@ -79,22 +79,26 @@ export function HomeFeed({
         <div className="flex items-center gap-1 p-1 rounded-2xl clay-secondary">
           {(
             [
-              { id: 'for-you', label: 'For You' },
-              { id: 'following', label: 'Following' },
-              { id: 'latest', label: 'Latest' },
+              { id: 'for-you', label: 'For You', icon: Sparkles },
+              { id: 'following', label: 'Following', icon: Users },
+              { id: 'latest', label: 'Latest', icon: Clock },
             ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`px-4 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
-                tab === item.id ? 'clay-button' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          ).map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  tab === item.id ? 'clay-button' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-2">
@@ -104,7 +108,8 @@ export function HomeFeed({
               onClick={() => setActiveTag(null)}
               className="px-3 py-1.5 rounded-xl clay-secondary text-xs font-medium flex items-center gap-1.5 text-[#B9A6FF]"
             >
-              <span>#{activeTag}</span>
+              <Hash className="w-3.5 h-3.5" />
+              <span>{activeTag}</span>
               <X className="w-3.5 h-3.5" />
             </button>
           )}
@@ -137,6 +142,7 @@ export function HomeFeed({
         </div>
       ) : posts.length === 0 ? (
         <div className="clay-surface p-10 text-center space-y-3">
+          <MessageSquarePlus className="w-8 h-8 mx-auto text-[#B9A6FF]" />
           <p className="font-display font-bold text-lg">Your feed is quiet right now</p>
           <p className="text-sm text-[var(--text-secondary)]">
             {tab === 'following'
@@ -170,8 +176,9 @@ export function HomeFeed({
                 type="button"
                 disabled={loadingMore}
                 onClick={loadMore}
-                className="px-5 py-2.5 rounded-xl clay-secondary text-xs font-semibold hover:text-[#B9A6FF]"
+                className="px-5 py-2.5 rounded-xl clay-secondary text-xs font-semibold hover:text-[#B9A6FF] inline-flex items-center gap-1.5"
               >
+                <ChevronDown className="w-4 h-4" />
                 {loadingMore ? 'Loading more...' : 'Load More Posts'}
               </button>
             </div>

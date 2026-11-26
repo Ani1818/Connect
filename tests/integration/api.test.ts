@@ -3,6 +3,7 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import { io as ioClient, Socket as ClientSocket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const TINY_PNG = Buffer.from(
@@ -453,5 +454,207 @@ describe('CONNECT Production Security & API Integration Suite', () => {
       token: user1Token,
     });
     expect(unblockRes.status).toBe(200);
+  });
+
+  it('8. Broadcasts real-time typing:start, typing:stop, and disconnect cleanup to conversation members only', async () => {
+    const connectSocket = (token: string): Promise<ClientSocket> =>
+      new Promise((resolve, reject) => {
+        const s = ioClient(baseUrl, {
+          auth: { token },
+          transports: ['websocket'],
+          reconnection: false,
+        });
+        s.once('connect', () => resolve(s));
+        s.once('connect_error', reject);
+      });
+
+    const waitForTypingEvent = (
+      s: ClientSocket,
+      predicate: (ev: { conversationId: string; userId: string; displayName: string; isTyping: boolean }) => boolean,
+      timeoutMs = 3000
+    ) =>
+      new Promise<{ conversationId: string; userId: string; displayName: string; isTyping: boolean }>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          s.off('typing:update', handler);
+          reject(new Error('Timed out waiting for typing:update'));
+        }, timeoutMs);
+        const handler = (ev: { conversationId: string; userId: string; displayName: string; isTyping: boolean }) => {
+          if (predicate(ev)) {
+            clearTimeout(timer);
+            s.off('typing:update', handler);
+            resolve(ev);
+          }
+        };
+        s.on('typing:update', handler);
+      });
+
+    // Connect sockets BEFORE creating the new group conversation to verify dynamic room joins
+    const s1 = await connectSocket(user1Token);
+    const s2 = await connectSocket(user2Token);
+    const s3 = await connectSocket(user3Token);
+
+    try {
+      const grp = await reqJson(baseUrl, '/api/messages/conversations', {
+        method: 'POST',
+        token: user1Token,
+        body: { isGroup: true, title: `Realtime Typing ${suffix}`, memberIds: [user2Id] },
+      });
+      expect(grp.status).toBe(201);
+      const convId = grp.data.conversationId;
+
+      const startPromise = waitForTypingEvent(
+        s2,
+        (ev) => ev.conversationId === convId && ev.userId === user1Id && ev.isTyping === true
+      );
+      s1.emit('typing:start', { conversationId: convId });
+      const started = await startPromise;
+      expect(started.displayName).toBe('User a');
+
+      // Non-member user3 attempting typing:start in convId must not broadcast to s2
+      let leakedFromNonMember = false;
+      const leakWatch = (ev: { conversationId: string; userId: string }) => {
+        if (ev.conversationId === convId && ev.userId === user3Id) leakedFromNonMember = true;
+      };
+      s2.on('typing:update', leakWatch);
+      s3.emit('typing:start', { conversationId: convId });
+      await new Promise((r) => setTimeout(r, 200));
+      s2.off('typing:update', leakWatch);
+      expect(leakedFromNonMember).toBe(false);
+
+      const stopPromise = waitForTypingEvent(
+        s2,
+        (ev) => ev.conversationId === convId && ev.userId === user1Id && ev.isTyping === false
+      );
+      s1.emit('typing:stop', { conversationId: convId });
+      const stopped = await stopPromise;
+      expect(stopped.isTyping).toBe(false);
+
+      // Start typing again and disconnect s1 abruptly -> s2 must receive isTyping: false cleanup
+      const restartPromise = waitForTypingEvent(
+        s2,
+        (ev) => ev.conversationId === convId && ev.userId === user1Id && ev.isTyping === true
+      );
+      s1.emit('typing:start', { conversationId: convId });
+      await restartPromise;
+
+      const disconnectStopPromise = waitForTypingEvent(
+        s2,
+        (ev) => ev.conversationId === convId && ev.userId === user1Id && ev.isTyping === false
+      );
+      s1.disconnect();
+      const disconnectStopped = await disconnectStopPromise;
+      expect(disconnectStopped.isTyping).toBe(false);
+    } finally {
+      s1.disconnect();
+      s2.disconnect();
+      s3.disconnect();
+    }
+  });
+
+  it('9. Broadcasts message_read receipts in real time and persists lastReadAt for sender UI', async () => {
+    const connectSocket = (token: string): Promise<ClientSocket> =>
+      new Promise((resolve, reject) => {
+        const s = ioClient(baseUrl, {
+          auth: { token },
+          transports: ['websocket'],
+          reconnection: false,
+        });
+        s.once('connect', () => resolve(s));
+        s.once('connect_error', reject);
+      });
+
+    // user3 follows user1 so the DM lands directly in the main inbox (not Requests)
+    const followRes = await reqJson(baseUrl, `/api/users/${user1Id}/follow`, {
+      method: 'POST',
+      token: user3Token,
+    });
+    expect(followRes.status).toBe(200);
+
+    const dm = await reqJson(baseUrl, '/api/messages/conversations', {
+      method: 'POST',
+      token: user1Token,
+      body: { targetUserId: user3Id },
+    });
+    expect(dm.status).toBe(201);
+    const convId = dm.data.conversationId;
+
+    const sent = await reqJson(baseUrl, `/api/messages/conversations/${convId}/messages`, {
+      method: 'POST',
+      token: user1Token,
+      body: { content: 'Read receipt check message' },
+    });
+    expect(sent.status).toBe(201);
+    const msgCreatedMs = Date.parse(sent.data.message.createdAt);
+
+    // Verify DB-backed unreadCount for user3 before reading (in All & Unread filters)
+    const user3UnreadBefore = await reqJson(baseUrl, '/api/messages/conversations', { token: user3Token });
+    const convForUser3Before = user3UnreadBefore.data.conversations.find((c: any) => c.id === convId);
+    expect(convForUser3Before.unreadCount).toBe(1);
+    expect(user3UnreadBefore.data.totalUnread).toBeGreaterThanOrEqual(1);
+    const user3UnreadFilterBefore = await reqJson(baseUrl, '/api/messages/conversations?filter=unread', { token: user3Token });
+    expect(user3UnreadFilterBefore.data.conversations.some((c: any) => c.id === convId)).toBe(true);
+    const meBefore = await reqJson(baseUrl, '/api/auth/me', { token: user3Token });
+    expect(meBefore.data.user.unreadMessages).toBeGreaterThanOrEqual(1);
+
+    // Before user3 opens the conversation, user3's lastReadAt is strictly older than msgCreatedMs
+    const beforeList = await reqJson(baseUrl, '/api/messages/conversations', { token: user1Token });
+    const convBefore = beforeList.data.conversations.find((c: any) => c.id === convId);
+    const peerBefore = convBefore.members.find((m: any) => m.userId === user3Id);
+    expect(Date.parse(peerBefore.lastReadAt)).toBeLessThan(msgCreatedMs);
+
+    const s1 = await connectSocket(user1Token);
+    const s2 = await connectSocket(user2Token);
+    const s3 = await connectSocket(user3Token);
+
+    try {
+      // Non-member user2 emitting message_read must not broadcast to s1
+      let leakedReceipt = false;
+      const leakGuard = (ev: { conversationId: string; userId: string }) => {
+        if (ev.conversationId === convId && ev.userId === user2Id) leakedReceipt = true;
+      };
+      s1.on('message_read', leakGuard);
+      s2.emit('message_read', { conversationId: convId });
+      await new Promise((r) => setTimeout(r, 200));
+      s1.off('message_read', leakGuard);
+      expect(leakedReceipt).toBe(false);
+
+      // Member user3 opens the conversation -> emits message_read -> sender s1 receives message_read
+      const receiptPromise = new Promise<{ conversationId: string; userId: string; readAt: string }>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          s1.off('message_read', handler);
+          reject(new Error('Timed out waiting for message_read'));
+        }, 3000);
+        const handler = (ev: { conversationId: string; userId: string; readAt: string }) => {
+          if (ev.conversationId === convId && ev.userId === user3Id) {
+            clearTimeout(timer);
+            s1.off('message_read', handler);
+            resolve(ev);
+          }
+        };
+        s1.on('message_read', handler);
+      });
+
+      s3.emit('message_read', { conversationId: convId });
+      const receipt = await receiptPromise;
+      expect(receipt.conversationId).toBe(convId);
+      expect(receipt.userId).toBe(user3Id);
+      expect(Date.parse(receipt.readAt)).toBeGreaterThanOrEqual(msgCreatedMs);
+
+      // Verify persisted lastReadAt in conversations API & cleared unreadCount for user3
+      const afterList = await reqJson(baseUrl, '/api/messages/conversations', { token: user1Token });
+      const convAfter = afterList.data.conversations.find((c: any) => c.id === convId);
+      const peerAfter = convAfter.members.find((m: any) => m.userId === user3Id);
+      expect(Date.parse(peerAfter.lastReadAt)).toBeGreaterThanOrEqual(msgCreatedMs);
+
+      const user3UnreadAfter = await reqJson(baseUrl, '/api/messages/conversations', { token: user3Token });
+      const convForUser3After = user3UnreadAfter.data.conversations.find((c: any) => c.id === convId);
+      expect(convForUser3After.unreadCount).toBe(0);
+      const meAfter = await reqJson(baseUrl, '/api/auth/me', { token: user3Token });
+      expect(meAfter.data.user.unreadMessages).toBe(0);
+    } finally {
+      s1.disconnect();
+      s2.disconnect();
+      s3.disconnect();
+    }
   });
 });

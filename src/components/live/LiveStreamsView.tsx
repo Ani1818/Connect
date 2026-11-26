@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, Radio, Send, Video } from 'lucide-react';
+import { Eye, MessageSquare, Radio, Send, Square, Tag, Video } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { apiFetch } from '../../lib/api';
@@ -132,15 +132,18 @@ export function LiveStreamsView({ onToast }: { onToast: (msg: string) => void })
                 </div>
               </div>
               {user?.id === activeStream.hostId && (
-                <button type="button" onClick={endStream} className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold">
-                  End Stream
+                <button type="button" onClick={endStream} className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold flex items-center gap-1.5">
+                  <Square className="w-3.5 h-3.5" /> End Stream
                 </button>
               )}
             </div>
           </div>
 
           <div className="lg:col-span-4 clay-surface p-4 flex flex-col justify-between h-[420px]">
-            <h2 className="font-display text-sm font-bold pb-2 border-b border-[var(--border-hairline)]">Live Chat</h2>
+            <h2 className="font-display text-sm font-bold pb-2 border-b border-[var(--border-hairline)] flex items-center gap-1.5">
+              <MessageSquare className="w-4 h-4 text-[#B9A6FF]" />
+              <span>Live Chat</span>
+            </h2>
             <div className="flex-1 overflow-y-auto py-3 space-y-2.5">
               {(activeStream.comments || []).map((c: any) => (
                 <div key={c.id} className="text-xs">
@@ -157,7 +160,7 @@ export function LiveStreamsView({ onToast }: { onToast: (msg: string) => void })
                 placeholder="Say something..."
                 className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
               />
-              <button type="submit" className="px-3 py-2 rounded-xl clay-button">
+              <button type="submit" aria-label="Send live comment" className="px-3 py-2 rounded-xl clay-button">
                 <Send className="w-4 h-4" />
               </button>
             </form>
@@ -165,10 +168,11 @@ export function LiveStreamsView({ onToast }: { onToast: (msg: string) => void })
         </div>
       ) : (
         <div className="clay-surface p-10 text-center space-y-3">
+          <Radio className="w-10 h-10 text-[#F3B8D8] mx-auto" />
           <p className="font-display text-lg font-bold">No active streams right now</p>
           <p className="text-sm text-[var(--text-secondary)]">Start a live broadcast to connect with followers in real time.</p>
-          <button type="button" onClick={() => setStartOpen(true)} className="px-5 py-2.5 rounded-xl clay-button text-xs font-semibold">
-            Start Broadcast
+          <button type="button" onClick={() => setStartOpen(true)} className="px-5 py-2.5 rounded-xl clay-button text-xs font-semibold inline-flex items-center gap-1.5">
+            <Video className="w-4 h-4" /> Start Broadcast
           </button>
         </div>
       )}
@@ -182,17 +186,27 @@ export function LiveStreamsView({ onToast }: { onToast: (msg: string) => void })
               onClick={() => setActiveStream(s)}
               className="clay-surface p-4 text-left space-y-1"
             >
-              <p className="font-semibold text-sm truncate">{s.title}</p>
+              <p className="font-semibold text-sm truncate flex items-center gap-1.5">
+                <Radio className="w-3.5 h-3.5 text-[#F3B8D8] shrink-0" />
+                <span className="truncate">{s.title}</span>
+              </p>
               <p className="text-xs text-[var(--text-secondary)]">@{s.host.username} · {s.category}</p>
             </button>
           ))}
         </div>
       )}
 
-      <GlassModal open={startOpen} onClose={() => setStartOpen(false)} title="Start Live Stream">
+      <GlassModal
+        open={startOpen}
+        onClose={() => setStartOpen(false)}
+        title="Start Live Stream"
+        titleIcon={<Radio className="w-4 h-4 text-[#F3B8D8]" />}
+      >
         <form onSubmit={startLive} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold mb-1">Stream Title</label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold mb-1">
+              <Video className="w-3.5 h-3.5 text-[#B9A6FF]" /> Stream Title
+            </label>
             <input
               type="text"
               required
@@ -203,7 +217,9 @@ export function LiveStreamsView({ onToast }: { onToast: (msg: string) => void })
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">Category</label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold mb-1">
+              <Tag className="w-3.5 h-3.5 text-[#8CCBFF]" /> Category
+            </label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
@@ -215,8 +231,8 @@ export function LiveStreamsView({ onToast }: { onToast: (msg: string) => void })
               <option>Community Hangout</option>
             </select>
           </div>
-          <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold">
-            Go Live Now
+          <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold flex items-center justify-center gap-1.5">
+            <Radio className="w-4 h-4" /> Go Live Now
           </button>
         </form>
       </GlassModal>

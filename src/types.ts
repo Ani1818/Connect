@@ -49,6 +49,7 @@ export interface CurrentUser {
     posts: number;
   };
   unreadNotifications: number;
+  unreadMessages?: number;
   pendingFollowRequests: number;
 }
 

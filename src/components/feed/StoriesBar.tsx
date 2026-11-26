@@ -1,15 +1,30 @@
 import React, { useEffect, useState } from 'react';
-import { Bookmark, ChevronLeft, ChevronRight, Eye, Plus, Send, X } from 'lucide-react';
+import {
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Globe,
+  Palette,
+  Plus,
+  Send,
+  Sticker,
+  Type,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, formatRelativeTime, mediaUrl } from '../../lib/api';
 import { StoryGroup } from '../../types';
-import { Avatar, GlassModal } from '../ui/Primitives';
+import { Avatar, GlassModal, MediaImage, ReactionIcon, getReactionLabel } from '../ui/Primitives';
 
 const GRADIENTS = [
   'linear-gradient(135deg, #6C4CE3 0%, #8CCBFF 100%)',
   'linear-gradient(135deg, #2D225A 0%, #6C4CE3 55%, #F3B8D8 100%)',
   'linear-gradient(135deg, #171622 0%, #4C35A8 100%)',
 ];
+
+const STORY_REACTIONS = ['fire', 'heart', 'clap', 'wow'] as const;
 
 export function StoriesBar({
   storyGroups,
@@ -80,6 +95,8 @@ export function StoriesBar({
       setCreateOpen(false);
       setStoryText('');
       setStoryFile(null);
+      setStickerType('NONE');
+      setPollQuestion('');
       onReload();
       onToast('Story published for 24 hours.');
     } catch (err) {
@@ -104,14 +121,14 @@ export function StoriesBar({
     }
   };
 
-  const sendReaction = async (emoji: string) => {
+  const sendReaction = async (reactionKey: string) => {
     if (!activeItem) return;
     try {
       await apiFetch(`/api/stories/${activeItem.id}/view`, {
         method: 'POST',
-        body: JSON.stringify({ reaction: emoji }),
+        body: JSON.stringify({ reaction: reactionKey }),
       });
-      onToast(`Reacted ${emoji}`);
+      onToast(`Sent ${getReactionLabel(reactionKey)} reaction.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to send reaction.');
     }
@@ -219,11 +236,11 @@ export function StoriesBar({
           <div className="relative w-full max-w-md h-[82vh] max-h-[760px] rounded-3xl overflow-hidden bg-[#171622] border border-white/10 flex flex-col justify-between">
             {/* Background Media or Gradient */}
             {activeItem.mediaType === 'IMAGE' && activeItem.mediaUrl && (
-              <img
-                src={mediaUrl(activeItem.mediaUrl)}
+              <MediaImage
+                src={activeItem.mediaUrl}
                 alt="Story"
-                referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover"
+                fallbackClassName="absolute inset-0 w-full h-full"
               />
             )}
             {activeItem.mediaType === 'VIDEO' && activeItem.mediaUrl && (
@@ -262,6 +279,7 @@ export function StoriesBar({
                 <button
                   type="button"
                   onClick={() => setActiveGroupIdx(null)}
+                  aria-label="Close story viewer"
                   className="w-9 h-9 rounded-full bg-black/40 flex items-center justify-center"
                 >
                   <X className="w-5 h-5" />
@@ -306,9 +324,9 @@ export function StoriesBar({
                     <button
                       type="button"
                       onClick={() => handleStickerVote({ answer: questionReply })}
-                      className="px-3 py-2 rounded-xl clay-button text-xs font-semibold"
+                      className="px-3 py-2 rounded-xl clay-button text-xs font-semibold inline-flex items-center gap-1"
                     >
-                      Send
+                      <Send className="w-3.5 h-3.5" /> Send
                     </button>
                   </div>
                 </div>
@@ -378,7 +396,7 @@ export function StoriesBar({
                         activeItem.viewers.map((v) => (
                           <div key={v.id} className="flex items-center justify-between text-xs">
                             <span>{v.displayName} (@{v.username})</span>
-                            <span>{v.reaction || ''}</span>
+                            {v.reaction ? <ReactionIcon reaction={v.reaction} /> : null}
                           </div>
                         ))
                       )}
@@ -389,14 +407,15 @@ export function StoriesBar({
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      {['🔥', '❤️', '👏', '😮'].map((em) => (
+                      {STORY_REACTIONS.map((key) => (
                         <button
-                          key={em}
+                          key={key}
                           type="button"
-                          onClick={() => sendReaction(em)}
-                          className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-base"
+                          aria-label={`React with ${getReactionLabel(key)}`}
+                          onClick={() => sendReaction(key)}
+                          className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
                         >
-                          {em}
+                          <ReactionIcon reaction={key} className="w-4 h-4" />
                         </button>
                       ))}
                     </div>
@@ -412,7 +431,12 @@ export function StoriesBar({
                       placeholder={`Reply to @${activeGroup.author.username}...`}
                       className="flex-1 px-3.5 py-2 rounded-xl bg-black/45 border border-white/20 text-xs text-white placeholder:text-white/60"
                     />
-                    <button type="submit" disabled={!storyReply.trim()} className="px-3 py-2 rounded-xl clay-button text-xs font-semibold flex items-center gap-1">
+                    <button
+                      type="submit"
+                      disabled={!storyReply.trim()}
+                      aria-label="Send story reply"
+                      className="px-3 py-2 rounded-xl clay-button text-xs font-semibold flex items-center gap-1"
+                    >
                       <Send className="w-3.5 h-3.5" />
                     </button>
                   </form>
@@ -441,10 +465,17 @@ export function StoriesBar({
       )}
 
       {/* Create Story Modal */}
-      <GlassModal open={createOpen} onClose={() => setCreateOpen(false)} title="Create 24-Hour Story">
+      <GlassModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Create 24-Hour Story"
+        titleIcon={<Plus className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <form onSubmit={handleCreateStory} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold mb-1.5">Story Image or Video (optional)</label>
+            <label className="text-xs font-semibold mb-1.5 flex items-center gap-1.5">
+              <Upload className="w-3.5 h-3.5 text-[#B9A6FF]" /> Story Image or Video (optional)
+            </label>
             <input
               type="file"
               accept="image/*,video/*"
@@ -453,7 +484,9 @@ export function StoriesBar({
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1.5">Story Text / Overlay</label>
+            <label className="text-xs font-semibold mb-1.5 flex items-center gap-1.5">
+              <Type className="w-3.5 h-3.5 text-[#8CCBFF]" /> Story Text / Overlay
+            </label>
             <textarea
               rows={2}
               value={storyText}
@@ -464,12 +497,15 @@ export function StoriesBar({
           </div>
           {!storyFile && (
             <div>
-              <label className="block text-xs font-semibold mb-1.5">Background Style</label>
+              <label className="text-xs font-semibold mb-1.5 flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-[#F3B8D8]" /> Background Style
+              </label>
               <div className="flex gap-2">
                 {GRADIENTS.map((g, i) => (
                   <button
                     key={i}
                     type="button"
+                    aria-label={`Background gradient ${i + 1}`}
                     onClick={() => setBgGradient(g)}
                     style={{ background: g }}
                     className={`w-10 h-10 rounded-xl border-2 ${bgGradient === g ? 'border-white' : 'border-transparent'}`}
@@ -480,7 +516,9 @@ export function StoriesBar({
           )}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold mb-1">Audience</label>
+              <label className="text-xs font-semibold mb-1 flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5" /> Audience
+              </label>
               <select
                 value={audience}
                 onChange={(e) => setAudience(e.target.value)}
@@ -492,7 +530,9 @@ export function StoriesBar({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1">Interactive Sticker</label>
+              <label className="text-xs font-semibold mb-1 flex items-center gap-1.5">
+                <Sticker className="w-3.5 h-3.5" /> Interactive Sticker
+              </label>
               <select
                 value={stickerType}
                 onChange={(e) => setStickerType(e.target.value as any)}
@@ -501,7 +541,7 @@ export function StoriesBar({
                 <option value="NONE">None</option>
                 <option value="POLL">Poll Sticker</option>
                 <option value="QUESTION">Question Sticker</option>
-                <option value="SLIDER">Emoji Slider</option>
+                <option value="SLIDER">Reaction Slider</option>
               </select>
             </div>
           </div>
@@ -549,10 +589,11 @@ export function StoriesBar({
             />
           )}
           <div className="flex justify-end gap-3 pt-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary">
-              Cancel
+            <button type="button" onClick={() => setCreateOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary inline-flex items-center gap-1.5">
+              <X className="w-4 h-4" /> Cancel
             </button>
-            <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl text-sm font-semibold clay-button">
+            <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl text-sm font-semibold clay-button inline-flex items-center gap-1.5">
+              <Send className="w-4 h-4" />
               {busy ? 'Sharing...' : 'Share Story'}
             </button>
           </div>

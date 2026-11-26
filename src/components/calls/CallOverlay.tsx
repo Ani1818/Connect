@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, MonitorUp, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
+import { AlertCircle, Mic, MicOff, MonitorUp, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { Avatar } from '../ui/Primitives';
@@ -22,13 +22,19 @@ export function CallOverlay() {
   const localStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const initPromiseRef = useRef<Promise<void> | null>(null);
+  const offerSentForCallRef = useRef<string | null>(null);
 
   const cleanupMedia = () => {
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     pcRef.current?.close();
     pcRef.current = null;
+    initPromiseRef.current = null;
+    offerSentForCallRef.current = null;
     setScreenSharing(false);
+    setMuted(false);
+    setCamOff(false);
     setElapsedSec(0);
     setMediaNotice('');
   };
@@ -46,72 +52,81 @@ export function CallOverlay() {
     }
 
     let cancelled = false;
+    cleanupMedia();
 
-    const initPeer = async () => {
-      const pc = new RTCPeerConnection(ICE_CONFIG);
-      pcRef.current = pc;
+    const pc = new RTCPeerConnection(ICE_CONFIG);
+    pcRef.current = pc;
 
-      pc.onicecandidate = (ev) => {
-        if (ev.candidate && activeCall.callId) {
-          socket.emit('webrtc:ice-candidate', {
-            targetUserId: activeCall.peerUserId,
-            callId: activeCall.callId,
-            candidate: ev.candidate,
-          });
-        }
-      };
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate && activeCall.callId) {
+        socket.emit('webrtc:ice-candidate', {
+          targetUserId: activeCall.peerUserId,
+          callId: activeCall.callId,
+          candidate: ev.candidate,
+        });
+      }
+    };
 
-      pc.ontrack = (ev) => {
-        if (remoteVideoRef.current && ev.streams[0]) {
-          remoteVideoRef.current.srcObject = ev.streams[0];
-        }
-      };
+    pc.ontrack = (ev) => {
+      if (remoteVideoRef.current && ev.streams[0]) {
+        remoteVideoRef.current.srcObject = ev.streams[0];
+      }
+    };
 
+    const initMedia = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: true,
           video: activeCall.callType === 'VIDEO',
         });
-        if (cancelled) {
+        if (cancelled || pc.signalingState === 'closed') {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         localStreamRef.current = stream;
         if (localVideoRef.current) localVideoRef.current.srcObject = stream;
-        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-      } catch {
-        setMediaNotice('Microphone/camera hardware unavailable in browser — connected in signaling mode.');
-      }
-
-      if (activeCall.isCaller && activeCall.status === 'CONNECTED' && activeCall.callId) {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        socket.emit('webrtc:offer', {
-          targetUserId: activeCall.peerUserId,
-          callId: activeCall.callId,
-          offer,
+        stream.getTracks().forEach((track) => {
+          if (pc.signalingState !== 'closed') {
+            pc.addTrack(track, stream);
+          }
         });
+      } catch {
+        if (!cancelled) {
+          setMediaNotice('Microphone/camera hardware unavailable in browser — connected in signaling mode.');
+        }
       }
     };
 
-    initPeer();
+    initPromiseRef.current = initMedia();
 
     const onOffer = async ({ fromUserId, callId, offer }: { fromUserId: string; callId: string; offer: RTCSessionDescriptionInit }) => {
-      if (!pcRef.current) return;
-      await pcRef.current.setRemoteDescription(new RTCSessionDescription(offer));
-      const answer = await pcRef.current.createAnswer();
-      await pcRef.current.setLocalDescription(answer);
-      socket.emit('webrtc:answer', { targetUserId: fromUserId, callId, answer });
+      try {
+        await initPromiseRef.current;
+        const currentPc = pcRef.current;
+        if (cancelled || !currentPc || currentPc.signalingState === 'closed') return;
+        await currentPc.setRemoteDescription(new RTCSessionDescription(offer));
+        const answer = await currentPc.createAnswer();
+        await currentPc.setLocalDescription(answer);
+        socket.emit('webrtc:answer', { targetUserId: fromUserId, callId, answer });
+      } catch {
+        setMediaNotice('Failed to process incoming WebRTC offer.');
+      }
     };
 
     const onAnswer = async ({ answer }: { answer: RTCSessionDescriptionInit }) => {
-      if (!pcRef.current) return;
-      await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
+      const currentPc = pcRef.current;
+      if (!currentPc || currentPc.signalingState === 'closed') return;
+      try {
+        await currentPc.setRemoteDescription(new RTCSessionDescription(answer));
+      } catch {
+        setMediaNotice('Failed to finalize WebRTC connection.');
+      }
     };
 
     const onIce = async ({ candidate }: { candidate: RTCIceCandidateInit }) => {
-      if (!pcRef.current || !candidate) return;
-      await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+      const currentPc = pcRef.current;
+      if (!currentPc || currentPc.signalingState === 'closed' || !candidate) return;
+      await currentPc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
     };
 
     socket.on('webrtc:offer', onOffer);
@@ -123,8 +138,42 @@ export function CallOverlay() {
       socket.off('webrtc:offer', onOffer);
       socket.off('webrtc:answer', onAnswer);
       socket.off('webrtc:ice-candidate', onIce);
+      cleanupMedia();
     };
-  }, [activeCall?.callId, activeCall?.status, socket]);
+  }, [activeCall?.callId, activeCall?.peerUserId, activeCall?.callType, socket]);
+
+  useEffect(() => {
+    if (!activeCall || !socket) return;
+    const callId = activeCall.callId;
+    if (!activeCall.isCaller || activeCall.status !== 'CONNECTED' || !callId) return;
+    if (offerSentForCallRef.current === callId) return;
+
+    let cancelled = false;
+    const sendOffer = async () => {
+      try {
+        await initPromiseRef.current;
+        const pc = pcRef.current;
+        if (cancelled || !pc || pc.signalingState === 'closed') return;
+        offerSentForCallRef.current = callId;
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit('webrtc:offer', {
+          targetUserId: activeCall.peerUserId,
+          callId,
+          offer,
+        });
+      } catch {
+        if (!cancelled) {
+          setMediaNotice('Unable to initialize WebRTC media offer.');
+        }
+      }
+    };
+
+    sendOffer();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCall?.callId, activeCall?.status, activeCall?.isCaller, activeCall?.peerUserId, socket]);
 
   const acceptIncoming = () => {
     if (!incomingCall || !socket) return;
@@ -200,7 +249,10 @@ export function CallOverlay() {
           <Avatar src={incomingCall.caller.avatarUrl} name={incomingCall.caller.displayName} size="md" isOnline />
           <div className="min-w-0">
             <p className="font-display font-bold text-sm truncate">{incomingCall.caller.displayName}</p>
-            <p className="text-xs text-[#8CCBFF]">Incoming {incomingCall.callType.toLowerCase()} call</p>
+            <p className="text-xs text-[#8CCBFF] flex items-center gap-1">
+              {incomingCall.callType === 'VIDEO' ? <Video className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
+              <span>Incoming {incomingCall.callType.toLowerCase()} call</span>
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-3">
@@ -229,8 +281,9 @@ export function CallOverlay() {
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
       <div className="w-full max-w-2xl clay-surface p-6 space-y-5 text-center">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-[#8CCBFF]">
-            {activeCall.callType === 'VIDEO' ? 'Video Call' : 'Voice Call'}
+          <span className="text-xs font-semibold text-[#8CCBFF] flex items-center gap-1.5">
+            {activeCall.callType === 'VIDEO' ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+            <span>{activeCall.callType === 'VIDEO' ? 'Video Call' : 'Voice Call'}</span>
           </span>
           <span className="font-mono text-xs text-[var(--text-secondary)]">
             {activeCall.status === 'CONNECTED' ? formatDuration(elapsedSec) : 'Ringing...'}
@@ -255,7 +308,12 @@ export function CallOverlay() {
               <p className="font-display text-xl font-bold">{activeCall.peerName}</p>
             </div>
           )}
-          {mediaNotice && <p className="text-xs text-amber-300 mt-2">{mediaNotice}</p>}
+          {mediaNotice && (
+            <p className="text-xs text-amber-300 mt-2 flex items-center justify-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{mediaNotice}</span>
+            </p>
+          )}
         </div>
 
         <div className="flex items-center justify-center gap-3">

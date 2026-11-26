@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import {
   Bookmark,
+  Check,
   ChevronLeft,
   ChevronRight,
   Edit3,
   Eye,
   Flag,
+  Globe,
   Heart,
+  Lock,
   MapPin,
   MessageCircle,
   MoreHorizontal,
@@ -14,13 +17,22 @@ import {
   Repeat2,
   Send,
   Share2,
+  Star,
   Trash2,
+  Users,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
-import { apiFetch, formatRelativeTime, mediaUrl, safeJsonParse } from '../../lib/api';
+import { apiFetch, copyToClipboard, formatRelativeTime, mediaUrl, safeJsonParse } from '../../lib/api';
 import { CommentItem, PostItem } from '../../types';
-import { Avatar, GlassModal, VerifiedBadge } from '../ui/Primitives';
+import { Avatar, GlassModal, MediaImage, ReactionIcon, VerifiedBadge, getReactionLabel } from '../ui/Primitives';
+
+const COMMENT_REACTIONS = [
+  { key: 'heart', legacy: '❤️' },
+  { key: 'fire', legacy: '🔥' },
+  { key: 'clap', legacy: '👏' },
+] as const;
 
 export function PostCard({
   post,
@@ -92,8 +104,8 @@ export function PostCard({
     try {
       const res = await apiFetch<{ sharesCount: number }>(`/api/posts/${post.id}/share`, { method: 'POST' });
       onUpdated({ ...post, sharesCount: res.sharesCount });
-      navigator.clipboard?.writeText(`${window.location.origin}/profile/${post.author.username}`);
-      onToast('Post link copied and share recorded.');
+      const copied = await copyToClipboard(`${window.location.origin}/profile/${post.author.username}`);
+      onToast(copied ? 'Post link copied and share recorded.' : 'Share recorded.');
     } catch {
       onToast('Could not share post.');
     }
@@ -129,11 +141,11 @@ export function PostCard({
     }
   };
 
-  const reactToComment = async (commentId: string, emoji: string) => {
+  const reactToComment = async (commentId: string, reactionKey: string) => {
     try {
       const res = await apiFetch<{ reactionsJson: string }>(`/api/posts/comments/${commentId}/react`, {
         method: 'POST',
-        body: JSON.stringify({ emoji }),
+        body: JSON.stringify({ emoji: reactionKey }),
       });
       const updateList = (list: CommentItem[]): CommentItem[] =>
         list.map((c) => ({
@@ -219,7 +231,16 @@ export function PostCard({
     });
   };
 
+  const audienceBadge = () => {
+    if (post.audience === 'FOLLOWERS') return { icon: Users, label: 'followers' };
+    if (post.audience === 'CLOSE_FRIENDS') return { icon: Star, label: 'close friends' };
+    if (post.audience === 'PRIVATE') return { icon: Lock, label: 'private' };
+    return { icon: Globe, label: 'public' };
+  };
+
   const activeMedia = post.media[slideIdx];
+  const aud = audienceBadge();
+  const AudienceIcon = aud.icon;
 
   return (
     <article className="clay-surface p-5 space-y-4">
@@ -259,7 +280,9 @@ export function PostCard({
               {post.audience !== 'PUBLIC' && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>{post.audience.toLowerCase().replace('_', ' ')}</span>
+                  <span className="inline-flex items-center gap-1">
+                    <AudienceIcon className="w-3 h-3" /> {aud.label}
+                  </span>
                 </>
               )}
               {post.isPinned && (
@@ -298,6 +321,7 @@ export function PostCard({
                   <button
                     type="button"
                     onClick={() => {
+                      setEditCaption(post.caption);
                       setEditOpen(true);
                       setMenuOpen(false);
                     }}
@@ -352,11 +376,11 @@ export function PostCard({
               className="w-full max-h-[480px] object-cover bg-black"
             />
           ) : (
-            <img
-              src={mediaUrl(activeMedia.url)}
+            <MediaImage
+              src={activeMedia.url}
               alt={post.caption.slice(0, 60) || 'Post media'}
-              referrerPolicy="no-referrer"
               className="w-full max-h-[520px] object-cover"
+              fallbackClassName="w-full h-56"
             />
           )}
 
@@ -460,16 +484,23 @@ export function PostCard({
       {showComments && (
         <div className="pt-3 border-t border-[var(--border-hairline)] space-y-3">
           <form onSubmit={submitComment} className="flex items-center gap-2">
-            <input
-              type="text"
-              value={commentText}
-              onChange={(e) => setCommentText(e.target.value)}
-              placeholder={replyTo ? `Replying to @${replyTo.username}...` : 'Write a comment...'}
-              className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
-            />
+            <div className="relative flex-1">
+              <MessageCircle className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                placeholder={replyTo ? `Replying to @${replyTo.username}...` : 'Write a comment...'}
+                className="w-full pl-8 pr-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
+              />
+            </div>
             {replyTo && (
-              <button type="button" onClick={() => setReplyTo(null)} className="text-xs text-[var(--text-secondary)] px-2">
-                Cancel
+              <button
+                type="button"
+                onClick={() => setReplyTo(null)}
+                className="text-xs text-[var(--text-secondary)] px-2 inline-flex items-center gap-1 hover:text-[var(--text-primary)]"
+              >
+                <X className="w-3.5 h-3.5" /> Cancel
               </button>
             )}
             <button
@@ -508,16 +539,18 @@ export function PostCard({
                           >
                             Reply
                           </button>
-                          {['❤️', '🔥', '👏'].map((em) => {
-                            const count = reactions[em]?.length || 0;
+                          {COMMENT_REACTIONS.map(({ key, legacy }) => {
+                            const count = (reactions[key]?.length || 0) + (reactions[legacy]?.length || 0);
                             return (
                               <button
-                                key={em}
+                                key={key}
                                 type="button"
-                                onClick={() => reactToComment(c.id, em)}
-                                className="hover:text-[var(--text-primary)]"
+                                aria-label={`React with ${getReactionLabel(key)}`}
+                                onClick={() => reactToComment(c.id, key)}
+                                className="hover:text-[var(--text-primary)] inline-flex items-center gap-1"
                               >
-                                {em} {count > 0 ? <span className="font-mono">{count}</span> : ''}
+                                <ReactionIcon reaction={key} />
+                                {count > 0 ? <span className="font-mono">{count}</span> : null}
                               </button>
                             );
                           })}
@@ -550,7 +583,12 @@ export function PostCard({
       )}
 
       {/* Edit Post Modal */}
-      <GlassModal open={editOpen} onClose={() => setEditOpen(false)} title="Edit Post">
+      <GlassModal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title="Edit Post"
+        titleIcon={<Edit3 className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <form onSubmit={handleEditSave} className="space-y-4">
           <textarea
             rows={4}
@@ -559,11 +597,11 @@ export function PostCard({
             className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
           />
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={() => setEditOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary">
-              Cancel
+            <button type="button" onClick={() => setEditOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary inline-flex items-center gap-1.5">
+              <X className="w-4 h-4" /> Cancel
             </button>
-            <button type="submit" className="px-4 py-2 rounded-xl text-sm font-semibold clay-button">
-              Save Changes
+            <button type="submit" className="px-4 py-2 rounded-xl text-sm font-semibold clay-button inline-flex items-center gap-1.5">
+              <Check className="w-4 h-4" /> Save Changes
             </button>
           </div>
         </form>

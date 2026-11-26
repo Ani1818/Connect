@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Image, MapPin, Send, Users, X } from 'lucide-react';
+import { Calendar, FileEdit, Globe, ImagePlus, MapPin, PlusSquare, Send, Users, X } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { PostItem } from '../../types';
 import { GlassModal } from '../ui/Primitives';
@@ -68,19 +68,24 @@ export function PostComposer({
   };
 
   return (
-    <GlassModal open={open} onClose={onClose} title="Create Post">
+    <GlassModal
+      open={open}
+      onClose={onClose}
+      title="Create Post"
+      titleIcon={<PlusSquare className="w-4 h-4 text-[#B9A6FF]" />}
+    >
       <form onSubmit={(e) => handleSubmit(e, false)} className="space-y-4">
         <textarea
           rows={4}
           value={caption}
           onChange={(e) => setCaption(e.target.value)}
-          placeholder="Share a thought, #hashtag, or @mention..."
+          placeholder="What's on your mind? Use #hashtags and @mentions..."
           className="w-full px-4 py-3 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:ring-2 focus:ring-[#6C4CE3]"
         />
 
         <div>
           <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface-elevated)] cursor-pointer hover:border-[#6C4CE3] text-xs font-medium">
-            <Image className="w-4 h-4 text-[#B9A6FF]" />
+            <ImagePlus className="w-4 h-4 text-[#B9A6FF]" />
             <span>Attach photos or videos (up to 8 for carousel)</span>
             <input
               type="file"
@@ -137,7 +142,9 @@ export function PostComposer({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="text-[11px] font-semibold text-[var(--text-secondary)] block mb-1">Audience</label>
+            <label className="text-[11px] font-semibold text-[var(--text-secondary)] flex items-center gap-1 mb-1">
+              <Globe className="w-3 h-3" /> Audience
+            </label>
             <select
               value={audience}
               onChange={(e) => setAudience(e.target.value)}
@@ -165,11 +172,11 @@ export function PostComposer({
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || (!caption.trim() && files.length === 0)}
             onClick={(e) => handleSubmit(e as unknown as React.FormEvent, true)}
-            className="px-4 py-2 rounded-xl text-xs font-semibold clay-secondary"
+            className="px-4 py-2 rounded-xl text-xs font-semibold clay-secondary inline-flex items-center gap-1.5"
           >
-            Save Draft
+            <FileEdit className="w-3.5 h-3.5" /> Save Draft
           </button>
           <button
             type="submit"
@@ -177,7 +184,7 @@ export function PostComposer({
             className="px-5 py-2 rounded-xl text-xs font-semibold clay-button flex items-center gap-2"
           >
             <Send className="w-3.5 h-3.5" />
-            {busy ? 'Publishing...' : scheduledFor ? 'Schedule Post' : 'Publish'}
+            {busy ? 'Publishing...' : scheduledFor ? 'Schedule Post' : 'Publish Post'}
           </button>
         </div>
       </form>

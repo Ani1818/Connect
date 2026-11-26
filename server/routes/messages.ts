@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Router, Response } from 'express';
 import { prisma } from '../db.js';
 import { asyncHandler, AuthedRequest, PUBLIC_USER_SELECT, requireAuth } from '../middleware.js';
-import { emitToUser, getIO } from '../realtime.js';
+import { emitToUser, getIO, joinUsersToConversation } from '../realtime.js';
 import { cleanupUploadedFiles, safeJsonParse } from '../security.js';
 import { createCategoryUploader } from '../storage.js';
 
@@ -11,49 +11,27 @@ const uploadMessageFile = createCategoryUploader('messages', 30);
 const uploadVoiceNote = createCategoryUploader('voice-notes', 15);
 const uploadDocFile = createCategoryUploader('documents', 25);
 
-router.get('/conversations', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
-  const userId = req.user!.id;
-  const filter = String(req.query.filter || 'all'); // all | unread | requests | archived
-  const q = String(req.query.q || '').trim().toLowerCase();
-
+export async function getUserUnreadMessageSummary(userId: string) {
   const memberships = await prisma.conversationMember.findMany({
     where: { userId },
-    include: {
-      conversation: {
-        include: {
-          members: {
-            include: {
-              user: {
-                select: {
-                  ...PUBLIC_USER_SELECT,
-                  settings: { select: { showOnlineStatus: true, showLastSeen: true } },
-                },
-              },
-            },
-          },
-          messages: {
-            where: {
-              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-            },
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-            include: { sender: { select: PUBLIC_USER_SELECT }, attachments: true },
-          },
-        },
-      },
+    select: {
+      conversationId: true,
+      lastReadAt: true,
+      isArchived: true,
+      isRequest: true,
     },
-    orderBy: [{ isPinned: 'desc' }, { conversation: { updatedAt: 'desc' } }],
   });
 
-  // Batch unread counts across all conversations instead of N+1 queries
   const unreadCounts = new Map<string, number>();
+  let totalUnread = 0;
+
   if (memberships.length > 0) {
     const oldestReadAt = memberships.reduce(
       (min, m) => (m.lastReadAt < min ? m.lastReadAt : min),
       memberships[0].lastReadAt
     );
     const convIds = memberships.map((m) => m.conversationId);
-    const readMap = new Map(memberships.map((m) => [m.conversationId, m.lastReadAt]));
+    const memberMap = new Map(memberships.map((m) => [m.conversationId, m]));
 
     const candidateMessages = await prisma.message.findMany({
       where: {
@@ -61,17 +39,63 @@ router.get('/conversations', requireAuth, asyncHandler(async (req: AuthedRequest
         senderId: { not: userId },
         createdAt: { gt: oldestReadAt },
         isDeleted: false,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
       },
       select: { conversationId: true, createdAt: true },
     });
 
     for (const msg of candidateMessages) {
-      const lastRead = readMap.get(msg.conversationId);
-      if (lastRead && msg.createdAt > lastRead) {
+      const m = memberMap.get(msg.conversationId);
+      if (m && msg.createdAt > m.lastReadAt) {
         unreadCounts.set(msg.conversationId, (unreadCounts.get(msg.conversationId) || 0) + 1);
+        if (!m.isArchived && !m.isRequest) {
+          totalUnread += 1;
+        }
       }
     }
   }
+
+  return { unreadCounts, totalUnread };
+}
+
+router.get('/conversations', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const userId = req.user!.id;
+  const filter = String(req.query.filter || 'all'); // all | unread | requests | archived
+  const q = String(req.query.q || '').trim().toLowerCase();
+
+  const [memberships, unreadSummary] = await Promise.all([
+    prisma.conversationMember.findMany({
+      where: { userId },
+      include: {
+        conversation: {
+          include: {
+            members: {
+              include: {
+                user: {
+                  select: {
+                    ...PUBLIC_USER_SELECT,
+                    settings: { select: { showOnlineStatus: true, showLastSeen: true } },
+                  },
+                },
+              },
+            },
+            messages: {
+              where: {
+                OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              include: { sender: { select: PUBLIC_USER_SELECT }, attachments: true },
+            },
+          },
+        },
+      },
+      orderBy: [{ isPinned: 'desc' }, { conversation: { updatedAt: 'desc' } }],
+    }),
+    getUserUnreadMessageSummary(userId),
+  ]);
+
+  const { unreadCounts, totalUnread } = unreadSummary;
 
   const enriched = memberships.map((m) => {
     const conv = m.conversation;
@@ -122,7 +146,7 @@ router.get('/conversations', requireAuth, asyncHandler(async (req: AuthedRequest
     return !c.isArchived && !c.isRequest;
   });
 
-  res.json({ conversations: filtered });
+  res.json({ conversations: filtered, totalUnread });
 }));
 
 router.post('/conversations', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -184,12 +208,13 @@ router.post('/conversations', requireAuth, asyncHandler(async (req: AuthedReques
         createdById: userId,
         members: {
           create: [
-            { userId, role: 'MEMBER', isRequest: false },
-            { userId: targetUserId, role: 'MEMBER', isRequest: !peerFollowsMe && !isFollower },
+            { userId, role: 'MEMBER', isRequest: false, lastReadAt: new Date() },
+            { userId: targetUserId, role: 'MEMBER', isRequest: !peerFollowsMe && !isFollower, lastReadAt: new Date(0) },
           ],
         },
       },
     });
+    joinUsersToConversation([userId, targetUserId], conv.id);
     res.status(201).json({ conversationId: conv.id });
     return;
   }
@@ -231,6 +256,7 @@ router.post('/conversations', requireAuth, asyncHandler(async (req: AuthedReques
         create: uniqueMembers.map((uid) => ({
           userId: uid,
           role: uid === userId ? 'OWNER' : 'MEMBER',
+          lastReadAt: uid === userId ? new Date() : new Date(0),
         })),
       },
     },
@@ -245,6 +271,7 @@ router.post('/conversations', requireAuth, asyncHandler(async (req: AuthedReques
     },
   });
 
+  joinUsersToConversation(uniqueMembers, conv.id);
   res.status(201).json({ conversationId: conv.id });
 }));
 
@@ -259,6 +286,7 @@ router.post('/join/:inviteCode', requireAuth, asyncHandler(async (req: AuthedReq
     update: {},
     create: { conversationId: conv.id, userId: req.user!.id, role: 'MEMBER' },
   });
+  joinUsersToConversation([req.user!.id], conv.id);
   res.json({ conversationId: conv.id });
 }));
 
@@ -307,15 +335,18 @@ router.post('/conversations/:id/read', requireAuth, asyncHandler(async (req: Aut
     res.status(403).json({ error: 'Not a member of this conversation.' });
     return;
   }
+  const readAt = new Date();
   await prisma.conversationMember.updateMany({
     where: { conversationId, userId: req.user!.id },
-    data: { lastReadAt: new Date(), isRequest: false },
+    data: { lastReadAt: readAt, isRequest: false },
   });
-  getIO()?.to(`conv:${conversationId}`).emit('receipt:read', {
+  const receiptPayload = {
     conversationId,
     userId: req.user!.id,
-    readAt: new Date().toISOString(),
-  });
+    readAt: readAt.toISOString(),
+  };
+  getIO()?.to(`conv:${conversationId}`).emit('message_read', receiptPayload);
+  getIO()?.to(`conv:${conversationId}`).emit('receipt:read', receiptPayload);
   res.json({ ok: true });
 }));
 
@@ -485,7 +516,19 @@ router.post(
       });
 
       await prisma.conversation.updateMany({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+      await prisma.conversationMember.updateMany({
+        where: { id: member.id },
+        data: { lastReadAt: new Date(), isRequest: false },
+      });
       getIO()?.to(`conv:${conversationId}`).emit('message:new', { conversationId, message });
+
+      const otherMembers = await prisma.conversationMember.findMany({
+        where: { conversationId, userId: { not: req.user!.id }, isMuted: false },
+      });
+      for (const m of otherMembers) {
+        emitToUser(m.userId, 'notification:new', { type: 'MESSAGE', conversationId });
+      }
+
       res.status(201).json({ message });
     } catch (err) {
       cleanupUploadedFiles(file);
@@ -546,7 +589,7 @@ router.post('/messages/:messageId/pin', requireAuth, asyncHandler(async (req: Au
 
 router.post('/messages/:messageId/react', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const messageId = String(req.params.messageId);
-  const emoji = String(req.body?.emoji || '👍').slice(0, 8);
+  const emoji = String(req.body?.emoji || 'like').slice(0, 12);
   const msg = await prisma.message.findUnique({ where: { id: messageId } });
   if (!msg) {
     res.status(404).json({ error: 'Message not found.' });

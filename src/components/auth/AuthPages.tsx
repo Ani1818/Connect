@@ -1,11 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { Check, KeyRound, Lock, Mail, Moon, Phone, Shield, Sparkles, Sun, UserPlus } from 'lucide-react';
+import {
+  ArrowRight,
+  AtSign,
+  Check,
+  FileText,
+  KeyRound,
+  Lock,
+  LogIn,
+  Mail,
+  MapPin,
+  Moon,
+  Phone,
+  Rocket,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  User,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { useTheme } from '../../context/ThemeContext';
 import { apiFetch } from '../../lib/api';
 import { CurrentUser } from '../../types';
-import { Avatar, GlassModal } from '../ui/Primitives';
+import { Avatar, BrandMark, GlassModal } from '../ui/Primitives';
 
 interface SuggestedAccount {
   id: string;
@@ -231,11 +252,9 @@ export function AuthPages({
         <button
           type="button"
           onClick={() => navigate('/login')}
-          className="font-display text-xl font-extrabold tracking-tight flex items-center gap-2 whitespace-nowrap shrink-0"
+          className="font-display text-xl font-extrabold tracking-tight flex items-center gap-2.5 whitespace-nowrap shrink-0"
         >
-          <span className="w-8 h-8 rounded-xl clay-button inline-flex items-center justify-center text-sm font-bold">
-            C
-          </span>
+          <BrandMark />
           <span>CONNECT</span>
         </button>
         <div className="flex items-center gap-3 shrink-0">
@@ -254,9 +273,10 @@ export function AuthPages({
           <button
             type="button"
             onClick={() => navigate(mode === 'login' ? '/register' : '/login')}
-            className="px-4 py-2 rounded-xl text-sm font-semibold clay-button whitespace-nowrap shrink-0"
+            className="px-4 py-2 rounded-xl text-sm font-semibold clay-button whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
           >
-            {mode === 'login' ? 'Create Account' : 'Sign In'}
+            {mode === 'login' ? <UserPlus className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
+            <span>{mode === 'login' ? 'Create Account' : 'Sign In'}</span>
           </button>
         </div>
       </header>
@@ -265,8 +285,9 @@ export function AuthPages({
         {/* Left Hero & First-Time Setup Prompt */}
         <section className="lg:col-span-7 space-y-6">
           <div className="space-y-4">
-            <p className="text-sm font-semibold text-[#6C4CE3] dark:text-[#B9A6FF]">
-              One platform · Every connection
+            <p className="text-sm font-semibold text-[#6C4CE3] dark:text-[#B9A6FF] inline-flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4" />
+              <span>One platform · Every connection</span>
             </p>
             <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.1] max-w-xl [text-wrap:balance]">
               Social feeds, real-time messaging, reels, and communities.
@@ -291,9 +312,9 @@ export function AuthPages({
                 <button
                   type="button"
                   onClick={() => setSetupModalOpen(true)}
-                  className="px-3.5 py-2 rounded-xl text-xs font-semibold clay-button whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold clay-button whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
                 >
-                  Configure Admin
+                  <ShieldCheck className="w-3.5 h-3.5" /> Configure Admin
                 </button>
               </div>
             </div>
@@ -305,8 +326,13 @@ export function AuthPages({
           <div className="clay-surface p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="font-display text-2xl font-bold tracking-tight">
-                  {mode === 'login' ? 'Welcome back' : 'Create your account'}
+                <h2 className="font-display text-2xl font-bold tracking-tight flex items-center gap-2">
+                  {mode === 'login' ? (
+                    <LogIn className="w-5 h-5 text-[#B9A6FF]" />
+                  ) : (
+                    <UserPlus className="w-5 h-5 text-[#B9A6FF]" />
+                  )}
+                  <span>{mode === 'login' ? 'Welcome back' : 'Create your account'}</span>
                 </h2>
                 <p className="text-sm text-[var(--text-secondary)] mt-1">
                   {mode === 'login'
@@ -325,8 +351,8 @@ export function AuthPages({
             {mode === 'login' ? (
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                    Username, email, or phone
+                  <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                    <User className="w-3.5 h-3.5" /> Username, email, or phone
                   </label>
                   <input
                     type="text"
@@ -339,13 +365,15 @@ export function AuthPages({
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-semibold text-[var(--text-secondary)]">Password</label>
+                    <label className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5" /> Password
+                    </label>
                     <button
                       type="button"
                       onClick={() => setForgotOpen(true)}
-                      className="text-xs font-medium text-[#6C4CE3] dark:text-[#B9A6FF] hover:underline"
+                      className="text-xs font-medium text-[#6C4CE3] dark:text-[#B9A6FF] hover:underline inline-flex items-center gap-1"
                     >
-                      Forgot password?
+                      <KeyRound className="w-3 h-3" /> Forgot password?
                     </button>
                   </div>
                   <input
@@ -360,8 +388,8 @@ export function AuthPages({
 
                 {needs2FA && (
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[#8CCBFF]">
-                      6-Digit Authenticator Code
+                    <label className="text-xs font-semibold mb-1.5 text-[#8CCBFF] flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5" /> 6-Digit Authenticator Code
                     </label>
                     <input
                       type="text"
@@ -409,8 +437,8 @@ export function AuthPages({
 
                 {contactMode === 'email' ? (
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                      Email address
+                    <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5" /> Email address
                     </label>
                     <input
                       type="email"
@@ -423,8 +451,8 @@ export function AuthPages({
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                      Phone number
+                    <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                      <Phone className="w-3.5 h-3.5" /> Phone number
                     </label>
                     <input
                       type="tel"
@@ -439,8 +467,8 @@ export function AuthPages({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                      Username
+                    <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                      <AtSign className="w-3.5 h-3.5" /> Username
                     </label>
                     <input
                       type="text"
@@ -461,8 +489,8 @@ export function AuthPages({
                     )}
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                      Display Name
+                    <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5" /> Display Name
                     </label>
                     <input
                       type="text"
@@ -476,8 +504,8 @@ export function AuthPages({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                    Password (10+ chars: upper, lower, number, symbol)
+                  <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" /> Password (10+ chars: upper, lower, number, symbol)
                   </label>
                   <input
                     type="password"
@@ -516,9 +544,10 @@ export function AuthPages({
               <button
                 type="button"
                 onClick={() => navigate(mode === 'login' ? '/register' : '/login')}
-                className="font-semibold text-[#6C4CE3] dark:text-[#B9A6FF] hover:underline"
+                className="font-semibold text-[#6C4CE3] dark:text-[#B9A6FF] hover:underline inline-flex items-center gap-1"
               >
-                {mode === 'login' ? 'Register now' : 'Sign in instead'}
+                <span>{mode === 'login' ? 'Register now' : 'Sign in instead'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -526,12 +555,17 @@ export function AuthPages({
       </main>
 
       {/* Forgot Password Modal */}
-      <GlassModal open={forgotOpen} onClose={() => setForgotOpen(false)} title="Reset Password">
+      <GlassModal
+        open={forgotOpen}
+        onClose={() => setForgotOpen(false)}
+        title="Reset Password"
+        titleIcon={<KeyRound className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <form onSubmit={handleForgotSubmit} className="space-y-4">
           {resetStep === 1 ? (
             <div>
-              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                Username or Email
+              <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5" /> Username or Email
               </label>
               <input
                 type="text"
@@ -545,8 +579,8 @@ export function AuthPages({
           ) : (
             <>
               <div>
-                <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                  Verification Code
+                <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Verification Code
                 </label>
                 <input
                   type="text"
@@ -557,8 +591,8 @@ export function AuthPages({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                  New Strong Password (10+ chars)
+                <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" /> New Strong Password (10+ chars)
                 </label>
                 <input
                   type="password"
@@ -575,11 +609,12 @@ export function AuthPages({
             <button
               type="button"
               onClick={() => setForgotOpen(false)}
-              className="px-4 py-2 rounded-xl text-sm clay-secondary"
+              className="px-4 py-2 rounded-xl text-sm clay-secondary inline-flex items-center gap-1.5"
             >
-              Cancel
+              <X className="w-4 h-4" /> Cancel
             </button>
-            <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl text-sm font-semibold clay-button">
+            <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl text-sm font-semibold clay-button inline-flex items-center gap-1.5">
+              <KeyRound className="w-4 h-4" />
               {resetStep === 1 ? 'Issue Reset Code' : 'Update Password'}
             </button>
           </div>
@@ -591,6 +626,7 @@ export function AuthPages({
         open={setupModalOpen && Boolean(bootstrapStatus?.setupRequired)}
         onClose={() => setSetupModalOpen(false)}
         title="Initial Administrator Setup"
+        titleIcon={<Shield className="w-4 h-4 text-[#8CCBFF]" />}
       >
         <form onSubmit={handleBootstrapAdmin} className="space-y-4">
           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -602,8 +638,8 @@ export function AuthPages({
             </div>
           )}
           <div>
-            <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-              Administrator Email
+            <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5" /> Administrator Email
             </label>
             <input
               type="email"
@@ -616,8 +652,8 @@ export function AuthPages({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                Admin Username
+              <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                <AtSign className="w-3.5 h-3.5" /> Admin Username
               </label>
               <input
                 type="text"
@@ -628,8 +664,8 @@ export function AuthPages({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                Display Name
+              <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5" /> Display Name
               </label>
               <input
                 type="text"
@@ -641,8 +677,8 @@ export function AuthPages({
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-              Strong Password (10+ chars, upper/lower/number/symbol)
+            <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5" /> Strong Password (10+ chars, upper/lower/number/symbol)
             </label>
             <input
               type="password"
@@ -656,8 +692,8 @@ export function AuthPages({
           </div>
           {bootstrapStatus?.setupTokenRequired && (
             <div>
-              <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">
-                Server Setup Token
+              <label className="text-xs font-semibold mb-1.5 text-[var(--text-secondary)] flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5" /> Server Setup Token
               </label>
               <input
                 type="password"
@@ -673,9 +709,9 @@ export function AuthPages({
             <button
               type="button"
               onClick={() => setSetupModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-sm clay-secondary"
+              className="px-4 py-2 rounded-xl text-sm clay-secondary inline-flex items-center gap-1.5"
             >
-              Later
+              <X className="w-4 h-4" /> Later
             </button>
             <button
               type="submit"
@@ -700,6 +736,13 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
   const [suggestions, setSuggestions] = useState<SuggestedAccount[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setDisplayName(user.profile?.displayName || '');
+    setBio(user.profile?.bio || '');
+    setLocation(user.profile?.location || '');
+  }, [user?.id, user?.profile?.displayName, user?.profile?.bio, user?.profile?.location]);
 
   useEffect(() => {
     if (!user || user.profile?.onboardingDone) return;
@@ -734,7 +777,13 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
   };
 
   return (
-    <GlassModal open={true} onClose={() => {}} title="Welcome to CONNECT — Finish Your Profile">
+    <GlassModal
+      open={true}
+      onClose={() => {}}
+      dismissible={false}
+      title="Welcome to CONNECT — Finish Your Profile"
+      titleIcon={<Sparkles className="w-4 h-4 text-[#8CCBFF]" />}
+    >
       <form onSubmit={finish} className="space-y-4">
         <div className="flex items-center gap-2 text-xs text-[#8CCBFF]">
           <Sparkles className="w-4 h-4" />
@@ -742,7 +791,9 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold mb-1">Display Name</label>
+            <label className="text-xs font-semibold mb-1 flex items-center gap-1.5">
+              <User className="w-3.5 h-3.5" /> Display Name
+            </label>
             <input
               type="text"
               required
@@ -752,7 +803,9 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">Location</label>
+            <label className="text-xs font-semibold mb-1 flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5" /> Location
+            </label>
             <input
               type="text"
               value={location}
@@ -763,7 +816,9 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
           </div>
         </div>
         <div>
-          <label className="block text-xs font-semibold mb-1">Bio</label>
+          <label className="text-xs font-semibold mb-1 flex items-center gap-1.5">
+            <FileText className="w-3.5 h-3.5" /> Bio
+          </label>
           <textarea
             rows={2}
             value={bio}
@@ -775,7 +830,9 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
 
         {suggestions.length > 0 && (
           <div className="space-y-2">
-            <label className="block text-xs font-semibold">Suggested Accounts</label>
+            <label className="text-xs font-semibold flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-[#B9A6FF]" /> Suggested Accounts
+            </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto">
               {suggestions.map((u) => {
                 const picked = selectedIds.includes(u.id);
@@ -804,7 +861,8 @@ export function OnboardingWizard({ onToast }: { onToast: (msg: string) => void }
         )}
 
         <div className="flex justify-end pt-2">
-          <button type="submit" disabled={busy} className="px-5 py-2.5 rounded-xl text-sm font-semibold clay-button">
+          <button type="submit" disabled={busy} className="px-5 py-2.5 rounded-xl text-sm font-semibold clay-button inline-flex items-center gap-2">
+            <Rocket className="w-4 h-4" />
             {busy ? 'Saving...' : 'Launch CONNECT'}
           </button>
         </div>

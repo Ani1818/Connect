@@ -1,5 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, Calendar, Eye, Heart, MessageCircle, Send, Trash2, TrendingUp } from 'lucide-react';
+import {
+  BarChart3,
+  Calendar,
+  Eye,
+  FileEdit,
+  Flame,
+  Heart,
+  MessageCircle,
+  MessageSquare,
+  PlayCircle,
+  RefreshCw,
+  Send,
+  Trash2,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 import { apiFetch, formatRelativeTime } from '../../lib/api';
 
 interface CreatorPayload {
@@ -81,10 +96,11 @@ export function CreatorStudioView({ onToast }: { onToast: (msg: string) => void 
     return (
       <div className="max-w-5xl mx-auto px-4 py-6">
         <div className="clay-surface p-8 text-center space-y-3">
+          <BarChart3 className="w-9 h-9 text-[#B9A6FF] mx-auto" />
           <p className="font-display text-lg font-bold">Unable to load Creator Studio</p>
           <p className="text-sm text-[var(--text-secondary)]">{error || 'Please try again.'}</p>
-          <button type="button" onClick={loadAnalytics} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold">
-            Retry
+          <button type="button" onClick={loadAnalytics} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold inline-flex items-center gap-1.5">
+            <RefreshCw className="w-3.5 h-3.5" /> Retry
           </button>
         </div>
       </div>
@@ -105,14 +121,17 @@ export function CreatorStudioView({ onToast }: { onToast: (msg: string) => void 
       {/* KPI Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
-          { label: 'Followers', value: data.summary.followersCount.toLocaleString(), sub: 'Total audience' },
-          { label: 'Total Impressions', value: data.summary.totalImpressions.toLocaleString(), sub: `${data.summary.postViews} posts · ${data.summary.reelViews} reels` },
-          { label: 'Engagement Rate', value: `${data.summary.engagementRate}%`, sub: `${data.summary.totalInteractions} interactions` },
-          { label: 'Story Views', value: data.summary.storyViews.toLocaleString(), sub: `${data.summary.publishedCount} posts published` },
+          { label: 'Followers', value: data.summary.followersCount.toLocaleString(), sub: 'Total audience', icon: <Users className="w-4 h-4 text-[#B9A6FF]" /> },
+          { label: 'Total Impressions', value: data.summary.totalImpressions.toLocaleString(), sub: `${data.summary.postViews} posts · ${data.summary.reelViews} reels`, icon: <Eye className="w-4 h-4 text-[#8CCBFF]" /> },
+          { label: 'Engagement Rate', value: `${data.summary.engagementRate}%`, sub: `${data.summary.totalInteractions} interactions`, icon: <TrendingUp className="w-4 h-4 text-[#F3B8D8]" /> },
+          { label: 'Story Views', value: data.summary.storyViews.toLocaleString(), sub: `${data.summary.publishedCount} posts published`, icon: <PlayCircle className="w-4 h-4 text-emerald-400" /> },
         ].map((kpi) => (
           <div key={kpi.label} className="clay-surface p-4 space-y-1">
-            <p className="text-xs text-[var(--text-secondary)] font-medium">{kpi.label}</p>
-            <p className="font-mono text-2xl font-bold">{kpi.value}</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-[var(--text-secondary)] font-medium">{kpi.label}</p>
+              {kpi.icon}
+            </div>
+            <p className="font-mono tabular-nums text-2xl font-bold">{kpi.value}</p>
             <p className="text-[11px] text-[var(--text-secondary)]">{kpi.sub}</p>
           </div>
         ))}
@@ -140,7 +159,9 @@ export function CreatorStudioView({ onToast }: { onToast: (msg: string) => void 
 
         {/* Top Performing Content */}
         <section className="lg:col-span-7 clay-surface p-5 space-y-4">
-          <h2 className="font-display text-base font-bold">Top Performing Posts</h2>
+          <h2 className="font-display text-base font-bold flex items-center gap-2">
+            <Flame className="w-4 h-4 text-[#F3B8D8]" /> Top Performing Posts
+          </h2>
           {data.topPosts.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]">Publish posts to view performance insights.</p>
           ) : (
@@ -163,7 +184,9 @@ export function CreatorStudioView({ onToast }: { onToast: (msg: string) => void 
       {/* Drafts & Scheduled Posts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="clay-surface p-5 space-y-3">
-          <h2 className="font-display text-base font-bold">Drafts ({data.drafts.length})</h2>
+          <h2 className="font-display text-base font-bold flex items-center gap-2">
+            <FileEdit className="w-4 h-4 text-[#8CCBFF]" /> Drafts ({data.drafts.length})
+          </h2>
           {data.drafts.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]">No saved drafts.</p>
           ) : (
@@ -207,7 +230,9 @@ export function CreatorStudioView({ onToast }: { onToast: (msg: string) => void 
 
       {/* Comment Management */}
       <section className="clay-surface p-5 space-y-3">
-        <h2 className="font-display text-base font-bold">Recent Comments on Your Posts</h2>
+        <h2 className="font-display text-base font-bold flex items-center gap-2">
+          <MessageSquare className="w-4 h-4 text-[#B9A6FF]" /> Recent Comments on Your Posts
+        </h2>
         {data.recentComments.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">No recent comments to moderate.</p>
         ) : (

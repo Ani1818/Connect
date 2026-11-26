@@ -42,8 +42,7 @@ async function cleanupExpiredAuthTokens(): Promise<void> {
   ]);
 }
 
-async function ensureLocalSqliteSchema(isProd: boolean): Promise<void> {
-  if (isProd) return;
+async function ensureLocalSqliteSchema(): Promise<void> {
   const dbUrl = process.env.DATABASE_URL || '';
   if (!dbUrl.startsWith('file:')) return;
   try {
@@ -66,7 +65,7 @@ async function bootstrap() {
   const isProd = process.env.NODE_ENV === 'production';
   assertProductionSecrets();
   ensureLocalDirectories();
-  await ensureLocalSqliteSchema(isProd);
+  await ensureLocalSqliteSchema();
   await ensureBootstrapAdmin();
   await cleanupExpiredAuthTokens();
 

@@ -4,6 +4,8 @@ import {
   Bell,
   Compass,
   Film,
+  Flame,
+  Hash,
   Home,
   LogOut,
   Menu,
@@ -13,8 +15,10 @@ import {
   Radio,
   Settings,
   Shield,
+  Sparkles,
   Sun,
   User,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -22,7 +26,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { useTheme } from '../../context/ThemeContext';
 import { apiFetch } from '../../lib/api';
-import { Avatar, VerifiedBadge } from '../ui/Primitives';
+import { Avatar, BrandMark, VerifiedBadge } from '../ui/Primitives';
 
 interface SuggestedUser {
   id: string;
@@ -92,7 +96,7 @@ export function AppShell({
     { label: 'Home', path: '/', icon: Home },
     { label: 'Explore', path: '/explore', icon: Compass },
     { label: 'Reels', path: '/reels', icon: Film },
-    { label: 'Messages', path: '/messages', icon: MessageSquare },
+    { label: 'Messages', path: '/messages', icon: MessageSquare, badge: user?.unreadMessages || 0 },
     { label: 'Communities', path: '/communities', icon: Users },
     { label: 'Live', path: '/live', icon: Radio },
     { label: 'Notifications', path: '/notifications', icon: Bell, badge: user?.unreadNotifications || 0 },
@@ -124,7 +128,7 @@ export function AppShell({
       {/* Mobile Compact Sticky Top Bar (< 52px height) */}
       <header className="lg:hidden sticky top-0 z-30 h-[52px] px-4 glass-panel flex items-center justify-between gap-4">
         <button type="button" onClick={() => navigate('/')} className="font-display text-lg font-extrabold tracking-tight flex items-center gap-2 whitespace-nowrap shrink-0">
-          <span className="w-7 h-7 rounded-lg clay-button inline-flex items-center justify-center text-xs font-bold">C</span>
+          <BrandMark size="sm" />
           <span>CONNECT</span>
         </button>
         <div className="flex items-center gap-2 shrink-0">
@@ -208,7 +212,7 @@ export function AppShell({
           <div className="space-y-5 overflow-y-auto pr-1">
             <div className="flex items-center justify-between px-2 pt-1">
               <button type="button" onClick={() => navigate('/')} className="font-display text-xl font-extrabold tracking-tight flex items-center gap-2.5 whitespace-nowrap shrink-0">
-                <span className="w-8 h-8 rounded-xl clay-button inline-flex items-center justify-center text-sm font-bold">C</span>
+                <BrandMark />
                 <span>CONNECT</span>
               </button>
               <button
@@ -297,7 +301,9 @@ export function AppShell({
             )}
             {announcements.length > 0 && (
               <div className="clay-surface p-4 space-y-2">
-                <p className="text-xs font-semibold text-[#8CCBFF]">Platform Notice</p>
+                <p className="text-xs font-semibold text-[#8CCBFF] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" /> Platform Notice
+                </p>
                 {announcements.slice(0, 1).map((a) => (
                   <div key={a.id}>
                     <p className="text-sm font-semibold">{a.title}</p>
@@ -310,7 +316,9 @@ export function AppShell({
             {suggestions.length > 0 && (
               <div className="clay-surface p-4 space-y-3.5">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-display text-sm font-bold">Suggested People</h2>
+                  <h2 className="font-display text-sm font-bold flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-[#B9A6FF]" /> Suggested People
+                  </h2>
                   <button type="button" onClick={() => navigate('/explore')} className="text-xs text-[#6C4CE3] dark:text-[#B9A6FF] hover:underline">
                     See all
                   </button>
@@ -337,9 +345,9 @@ export function AppShell({
                       <button
                         type="button"
                         onClick={() => handleFollowQuick(u.id)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-semibold clay-secondary hover:bg-[#6C4CE3] hover:text-white transition-colors shrink-0"
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold clay-secondary hover:bg-[#6C4CE3] hover:text-white transition-colors shrink-0 inline-flex items-center gap-1"
                       >
-                        Follow
+                        <UserPlus className="w-3.5 h-3.5" /> Follow
                       </button>
                     </div>
                   ))}
@@ -349,7 +357,9 @@ export function AppShell({
 
             {trendingTags.length > 0 && (
               <div className="clay-surface p-4 space-y-3">
-                <h2 className="font-display text-sm font-bold">Trending Hashtags</h2>
+                <h2 className="font-display text-sm font-bold flex items-center gap-1.5">
+                  <Flame className="w-4 h-4 text-amber-400" /> Trending Hashtags
+                </h2>
                 <div className="space-y-2.5">
                   {trendingTags.map((t) => (
                     <button
@@ -358,7 +368,10 @@ export function AppShell({
                       onClick={() => navigate(`/explore?q=${encodeURIComponent('#' + t.tag)}`)}
                       className="w-full flex items-center justify-between text-left hover:text-[#6C4CE3] dark:hover:text-[#B9A6FF] transition-colors"
                     >
-                      <span className="text-sm font-medium">#{t.tag}</span>
+                      <span className="text-sm font-medium inline-flex items-center gap-1">
+                        <Hash className="w-3.5 h-3.5 text-[#B9A6FF]" />
+                        {t.tag}
+                      </span>
                       <span className="font-mono text-xs text-[var(--text-secondary)]">{t.usageCount} posts</span>
                     </button>
                   ))}
@@ -408,9 +421,14 @@ export function AppShell({
         <button
           type="button"
           onClick={() => navigate('/messages')}
-          className={`flex flex-col items-center justify-center min-h-[44px] ${isActive('/messages') ? 'text-[#6C4CE3] dark:text-[#B9A6FF]' : 'text-[var(--text-secondary)]'}`}
+          className={`relative flex flex-col items-center justify-center min-h-[44px] ${isActive('/messages') ? 'text-[#6C4CE3] dark:text-[#B9A6FF]' : 'text-[var(--text-secondary)]'}`}
         >
           <MessageSquare className="w-5 h-5" />
+          {(user?.unreadMessages || 0) > 0 && (
+            <span className="absolute top-1.5 right-3.5 min-w-[16px] h-4 px-1 rounded-full bg-[#6C4CE3] text-white font-mono text-[9px] font-bold flex items-center justify-center">
+              {(user?.unreadMessages || 0) > 99 ? '99+' : user?.unreadMessages}
+            </span>
+          )}
           <span className="text-[10px] font-medium mt-0.5">Messages</span>
         </button>
       </nav>

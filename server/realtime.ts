@@ -27,6 +27,12 @@ export function emitToUser(userId: string, event: string, payload: unknown): voi
   ioInstance?.to(`user:${userId}`).emit(event, payload);
 }
 
+export function joinUsersToConversation(userIds: string[], conversationId: string): void {
+  if (!ioInstance || !conversationId || userIds.length === 0) return;
+  const userRooms = userIds.map((id) => `user:${id}`);
+  ioInstance.in(userRooms).socketsJoin(`conv:${conversationId}`);
+}
+
 export function getAllowedOrigins(): string[] {
   const list = new Set<string>();
   const raw = [process.env.APP_URL, process.env.CORS_ORIGIN].filter(Boolean).join(',');
@@ -47,20 +53,27 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
   const isProd = process.env.NODE_ENV === 'production';
 
   const io = new SocketIOServer(httpServer, {
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin;
+      if (!origin) return callback(null, true);
+      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || '';
+      let isSameHost = false;
+      try {
+        isSameHost = new URL(origin).host === host;
+      } catch {
+        isSameHost = false;
+      }
+      const isAllowed =
+        isSameHost ||
+        allowedOrigins.includes(origin) ||
+        (!isProd && (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || allowedOrigins.length === 0));
+      if (isAllowed) {
+        return callback(null, true);
+      }
+      return callback('Origin not allowed by WebSocket policy', false);
+    },
     cors: {
-      origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        if (!isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-          return callback(null, true);
-        }
-        if (allowedOrigins.includes(origin)) {
-          return callback(null, true);
-        }
-        if (!isProd && allowedOrigins.length === 0) {
-          return callback(null, true);
-        }
-        return callback(new Error('Origin not allowed by WebSocket policy'));
-      },
+      origin: true,
       credentials: true,
     },
     transports: ['websocket', 'polling'],
@@ -157,18 +170,30 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
       socket.join(`conv:${m.conversationId}`);
     }
 
-    socket.on('conversation:join', async (conversationId: string) => {
-      if (!conversationId) return;
+    const activeTypingConvs = new Set<string>();
+
+    const ensureConversationRoom = async (conversationId: string): Promise<boolean> => {
+      if (!conversationId) return false;
+      const room = `conv:${conversationId}`;
+      if (socket.rooms.has(room)) return true;
       const member = await prisma.conversationMember.findUnique({
         where: { conversationId_userId: { conversationId, userId: user.id } },
+        select: { id: true },
       });
-      if (member) {
-        socket.join(`conv:${conversationId}`);
-      }
+      if (!member) return false;
+      await socket.join(room);
+      return true;
+    };
+
+    socket.on('conversation:join', async (conversationId: string) => {
+      if (typeof conversationId !== 'string' || !conversationId) return;
+      await ensureConversationRoom(conversationId);
     });
 
-    socket.on('typing:start', ({ conversationId }: { conversationId: string }) => {
-      if (!conversationId || !socket.rooms.has(`conv:${conversationId}`)) return;
+    socket.on('typing:start', async (payload: { conversationId?: string } | undefined) => {
+      const conversationId = typeof payload?.conversationId === 'string' ? payload.conversationId : '';
+      if (!(await ensureConversationRoom(conversationId))) return;
+      activeTypingConvs.add(conversationId);
       socket.to(`conv:${conversationId}`).emit('typing:update', {
         conversationId,
         userId: user.id,
@@ -178,8 +203,11 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
       });
     });
 
-    socket.on('typing:stop', ({ conversationId }: { conversationId: string }) => {
-      if (!conversationId || !socket.rooms.has(`conv:${conversationId}`)) return;
+    socket.on('typing:stop', async (payload: { conversationId?: string } | undefined) => {
+      const conversationId = typeof payload?.conversationId === 'string' ? payload.conversationId : '';
+      if (!conversationId) return;
+      const wasActive = activeTypingConvs.delete(conversationId);
+      if (!wasActive && !socket.rooms.has(`conv:${conversationId}`)) return;
       socket.to(`conv:${conversationId}`).emit('typing:update', {
         conversationId,
         userId: user.id,
@@ -187,6 +215,25 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
         displayName: user.displayName,
         isTyping: false,
       });
+    });
+
+    socket.on('message_read', async (payload: { conversationId?: string } | undefined) => {
+      const conversationId = typeof payload?.conversationId === 'string' ? payload.conversationId : '';
+      if (!(await ensureConversationRoom(conversationId))) return;
+      const readAt = new Date();
+      await prisma.conversationMember
+        .updateMany({
+          where: { conversationId, userId: user.id },
+          data: { lastReadAt: readAt, isRequest: false },
+        })
+        .catch(() => {});
+      const receiptPayload = {
+        conversationId,
+        userId: user.id,
+        readAt: readAt.toISOString(),
+      };
+      io.to(`conv:${conversationId}`).emit('message_read', receiptPayload);
+      io.to(`conv:${conversationId}`).emit('receipt:read', receiptPayload);
     });
 
     socket.on('channel:join', async (channelId: string) => {
@@ -327,6 +374,19 @@ export function setupRealtime(httpServer: HttpServer): SocketIOServer {
     );
 
     socket.on('disconnect', async () => {
+      if (activeTypingConvs.size > 0) {
+        for (const conversationId of activeTypingConvs) {
+          socket.to(`conv:${conversationId}`).emit('typing:update', {
+            conversationId,
+            userId: user.id,
+            username: user.username,
+            displayName: user.displayName,
+            isTyping: false,
+          });
+        }
+        activeTypingConvs.clear();
+      }
+
       const userSockets = onlineUsers.get(user.id);
       if (userSockets) {
         userSockets.delete(socket.id);

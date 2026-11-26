@@ -6,6 +6,7 @@ import path from 'path';
 import { prisma } from './db.js';
 
 const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+let cachedAutoProdSecret: string | null = null;
 export const SESSION_COOKIE_NAME = 'connect_session';
 
 const DISALLOWED_PASSWORD_HASHES = new Set([
@@ -17,8 +18,36 @@ const DISALLOWED_PASSWORD_HASHES = new Set([
   '5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8',
 ]);
 
+function getOrCreatePersistedSecret(): string {
+  if (cachedAutoProdSecret) return cachedAutoProdSecret;
+  const secretFile = path.resolve(process.cwd(), 'database', '.session_secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 32) {
+        cachedAutoProdSecret = existing;
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.mkdirSync(path.dirname(secretFile), { recursive: true });
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    cachedAutoProdSecret = generated;
+    return generated;
+  } catch {
+    cachedAutoProdSecret = FALLBACK_SECRET;
+    return FALLBACK_SECRET;
+  }
+}
+
 export function getSessionSecret(): string {
   const configured = process.env.SESSION_SECRET?.trim();
+  if (configured && configured.length >= 32) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    return getOrCreatePersistedSecret();
+  }
   if (configured && configured.length > 0) {
     return configured;
   }
@@ -29,8 +58,13 @@ export function assertProductionSecrets(): void {
   if (process.env.NODE_ENV !== 'production') return;
   const configured = process.env.SESSION_SECRET?.trim() || '';
   if (configured.length < 32) {
-    throw new Error(
-      'FATAL: SESSION_SECRET must be set to a random string of at least 32 characters in production.'
+    getOrCreatePersistedSecret();
+    console.warn(
+      JSON.stringify({
+        level: 'warn',
+        event: 'SESSION_SECRET_AUTO_GENERATED',
+        message: 'SESSION_SECRET was not configured (>=32 chars); using an auto-generated server secret.',
+      })
     );
   }
 }

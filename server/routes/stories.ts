@@ -243,7 +243,7 @@ router.post('/:storyId/view', requireAuth, asyncHandler(async (req: AuthedReques
         actorId: req.user!.id,
         type: 'STORY',
         title: 'Story reaction',
-        body: `@${req.user!.username} reacted ${reaction} to your story`,
+        body: `@${req.user!.username} reacted (${reaction}) to your story`,
         linkUrl: '/',
       },
     });

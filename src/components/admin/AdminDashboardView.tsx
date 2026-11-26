@@ -1,20 +1,30 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Archive,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Download,
   Eye,
   FileText,
+  Flag,
   HardDrive,
   KeyRound,
+  LayoutDashboard,
   Megaphone,
+  MessageSquare,
   RotateCcw,
+  ScrollText,
   Shield,
+  ShieldAlert,
   Trash2,
+  UserCheck,
   Users,
   Users2,
+  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, formatBytes, getAuthToken } from '../../lib/api';
@@ -305,16 +315,26 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
       )}
 
       <div className="flex items-center gap-1 p-1 rounded-2xl clay-secondary overflow-x-auto max-w-full">
-        {(['overview', 'users', 'posts', 'communities', 'reports', 'announcements', 'audit', 'backups'] as const).map((t) => (
+        {([
+          { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
+          { id: 'users', label: 'Users', icon: <Users className="w-3.5 h-3.5" /> },
+          { id: 'posts', label: 'Posts', icon: <FileText className="w-3.5 h-3.5" /> },
+          { id: 'communities', label: 'Communities', icon: <Users2 className="w-3.5 h-3.5" /> },
+          { id: 'reports', label: 'Reports', icon: <Flag className="w-3.5 h-3.5" /> },
+          { id: 'announcements', label: 'Announcements', icon: <Megaphone className="w-3.5 h-3.5" /> },
+          { id: 'audit', label: 'Audit', icon: <ScrollText className="w-3.5 h-3.5" /> },
+          { id: 'backups', label: 'Backups', icon: <Archive className="w-3.5 h-3.5" /> },
+        ] as const).map((t) => (
           <button
-            key={t}
+            key={t.id}
             type="button"
-            onClick={() => setTab(t)}
-            className={`px-4 py-1.5 rounded-xl text-xs font-semibold capitalize whitespace-nowrap ${
-              tab === t ? 'clay-button' : 'text-[var(--text-secondary)]'
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
+              tab === t.id ? 'clay-button' : 'text-[var(--text-secondary)]'
             }`}
           >
-            {t}
+            {t.icon}
+            <span>{t.label}</span>
           </button>
         ))}
       </div>
@@ -323,20 +343,23 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             {[
-              { label: 'Total Users', value: overview.metrics.totalUsers },
-              { label: 'Active Accounts', value: overview.metrics.activeAccounts ?? overview.metrics.totalUsers },
-              { label: 'Suspended Users', value: overview.metrics.suspendedUsers ?? 0 },
-              { label: '24h Active', value: overview.metrics.activeUsers },
-              { label: 'Total Posts', value: overview.metrics.totalPosts },
-              { label: 'Total Messages', value: overview.metrics.totalMessages },
-              { label: 'Communities', value: overview.metrics.totalCommunities },
-              { label: 'Open Reports', value: overview.metrics.openReports },
-              { label: 'Database Health', value: overview.metrics.dbHealthy ? 'Healthy' : 'Error' },
-              { label: 'Total Local Disk', value: formatBytes(overview.storage.totalBytes + overview.storage.dbBytes) },
+              { label: 'Total Users', value: overview.metrics.totalUsers, icon: <Users className="w-4 h-4 text-[#B9A6FF]" /> },
+              { label: 'Active Accounts', value: overview.metrics.activeAccounts ?? overview.metrics.totalUsers, icon: <UserCheck className="w-4 h-4 text-emerald-400" /> },
+              { label: 'Suspended Users', value: overview.metrics.suspendedUsers ?? 0, icon: <ShieldAlert className="w-4 h-4 text-rose-400" /> },
+              { label: '24h Active', value: overview.metrics.activeUsers, icon: <Activity className="w-4 h-4 text-[#8CCBFF]" /> },
+              { label: 'Total Posts', value: overview.metrics.totalPosts, icon: <FileText className="w-4 h-4 text-[#B9A6FF]" /> },
+              { label: 'Total Messages', value: overview.metrics.totalMessages, icon: <MessageSquare className="w-4 h-4 text-[#8CCBFF]" /> },
+              { label: 'Communities', value: overview.metrics.totalCommunities, icon: <Users2 className="w-4 h-4 text-[#F3B8D8]" /> },
+              { label: 'Open Reports', value: overview.metrics.openReports, icon: <Flag className="w-4 h-4 text-amber-400" /> },
+              { label: 'Database Health', value: overview.metrics.dbHealthy ? 'Healthy' : 'Error', icon: <Database className="w-4 h-4 text-emerald-400" /> },
+              { label: 'Total Local Disk', value: formatBytes(overview.storage.totalBytes + overview.storage.dbBytes), icon: <HardDrive className="w-4 h-4 text-[#8CCBFF]" /> },
             ].map((m) => (
               <div key={m.label} className="clay-surface p-4 space-y-1">
-                <p className="text-xs text-[var(--text-secondary)]">{m.label}</p>
-                <p className="font-mono text-xl font-bold">{m.value}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-[var(--text-secondary)]">{m.label}</p>
+                  {m.icon}
+                </div>
+                <p className="font-mono tabular-nums text-xl font-bold">{m.value}</p>
               </div>
             ))}
           </div>
@@ -481,18 +504,18 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
                 type="button"
                 disabled={usersPage <= 1}
                 onClick={() => setUsersPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40 flex items-center gap-1"
               >
-                Previous
+                <ChevronLeft className="w-3.5 h-3.5" /> Previous
               </button>
               <span className="font-mono text-[var(--text-secondary)]">Page {usersPage}</span>
               <button
                 type="button"
                 disabled={!usersMeta.hasMore}
                 onClick={() => setUsersPage((p) => p + 1)}
-                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40 flex items-center gap-1"
               >
-                Next
+                Next <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -536,18 +559,18 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
                 type="button"
                 disabled={postsPage <= 1}
                 onClick={() => setPostsPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40 flex items-center gap-1"
               >
-                Previous
+                <ChevronLeft className="w-3.5 h-3.5" /> Previous
               </button>
               <span className="font-mono text-[var(--text-secondary)]">Page {postsPage}</span>
               <button
                 type="button"
                 disabled={!postsMeta.hasMore}
                 onClick={() => setPostsPage((p) => p + 1)}
-                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40 flex items-center gap-1"
               >
-                Next
+                Next <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -598,7 +621,9 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
 
       {tab === 'reports' && (
         <div className="clay-surface p-5 space-y-3">
-          <h2 className="font-display text-base font-bold">Moderation Reports ({reports.length})</h2>
+          <h2 className="font-display text-base font-bold flex items-center gap-2">
+            <Flag className="w-4 h-4 text-amber-400" /> Moderation Reports ({reportsMeta.totalCount || reports.length})
+          </h2>
           {reports.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]">No reports filed.</p>
           ) : (
@@ -618,21 +643,42 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
                       <button
                         type="button"
                         onClick={() => resolveReport(r.id, 'RESOLVED', true)}
-                        className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-400 font-semibold"
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-400 font-semibold flex items-center gap-1"
                       >
-                        Remove & Resolve
+                        <Trash2 className="w-3.5 h-3.5" /> Remove & Resolve
                       </button>
                       <button
                         type="button"
                         onClick={() => resolveReport(r.id, 'DISMISSED', false)}
-                        className="px-3 py-1.5 rounded-xl clay-secondary font-semibold"
+                        className="px-3 py-1.5 rounded-xl clay-secondary font-semibold flex items-center gap-1"
                       >
-                        Dismiss
+                        <XCircle className="w-3.5 h-3.5" /> Dismiss
                       </button>
                     </div>
                   )}
                 </div>
               ))}
+            </div>
+          )}
+          {(reportsPage > 1 || reportsMeta.hasMore) && (
+            <div className="flex items-center justify-end gap-2 text-xs pt-2">
+              <button
+                type="button"
+                disabled={reportsPage <= 1}
+                onClick={() => setReportsPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40 flex items-center gap-1"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Previous
+              </button>
+              <span className="font-mono text-[var(--text-secondary)]">Page {reportsPage}</span>
+              <button
+                type="button"
+                disabled={!reportsMeta.hasMore}
+                onClick={() => setReportsPage((p) => p + 1)}
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40 flex items-center gap-1"
+              >
+                Next <ChevronRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
         </div>
@@ -669,12 +715,14 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
               <option value="WARNING">Warning</option>
               <option value="MAINTENANCE">Maintenance</option>
             </select>
-            <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold">
-              Broadcast Announcement
+            <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold flex items-center justify-center gap-1.5">
+              <Megaphone className="w-3.5 h-3.5" /> Broadcast Announcement
             </button>
           </form>
           <div className="lg:col-span-7 clay-surface p-5 space-y-3">
-            <h2 className="font-display text-base font-bold">Platform Announcements</h2>
+            <h2 className="font-display text-base font-bold flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-[#8CCBFF]" /> Platform Announcements
+            </h2>
             <div className="divide-y divide-[var(--border-hairline)]">
               {announcements.map((a) => (
                 <div key={a.id} className="py-3 flex items-center justify-between gap-3 text-xs">
@@ -692,7 +740,9 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
 
       {tab === 'audit' && (
         <div className="clay-surface p-5 space-y-3">
-          <h2 className="font-display text-base font-bold">Security Audit Logs</h2>
+          <h2 className="font-display text-base font-bold flex items-center gap-2">
+            <ScrollText className="w-4 h-4 text-[#8CCBFF]" /> Security Audit Logs
+          </h2>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -721,9 +771,9 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
                 type="button"
                 disabled={auditPage <= 1}
                 onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40 flex items-center gap-1"
               >
-                Previous
+                <ChevronLeft className="w-3.5 h-3.5" /> Previous
               </button>
               <span className="font-mono text-[var(--text-secondary)]">
                 Page {auditPage} · {auditMeta.totalCount} total
@@ -732,9 +782,9 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
                 type="button"
                 disabled={!auditMeta.hasMore}
                 onClick={() => setAuditPage((p) => p + 1)}
-                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40"
+                className="px-3 py-1.5 rounded-xl clay-secondary disabled:opacity-40 flex items-center gap-1"
               >
-                Next
+                Next <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -798,6 +848,7 @@ export function AdminDashboardView({ onToast }: { onToast: (msg: string) => void
         open={Boolean(inspectedUser)}
         onClose={() => setInspectedUser(null)}
         title={inspectedUser ? `User Inspection · @${inspectedUser.username}` : ''}
+        titleIcon={<UserCheck className="w-4 h-4 text-[#8CCBFF]" />}
       >
         {inspectedUser && (
           <div className="space-y-3 text-xs">

@@ -23,6 +23,7 @@ import {
   verifyPassword,
   verifyTotpCode,
 } from '../security.js';
+import { getUserUnreadMessageSummary } from './messages.js';
 
 const router = Router();
 
@@ -68,9 +69,10 @@ export async function serializeUserMe(userId: string) {
     },
   });
   if (!user) return null;
-  const [unreadNotifications, pendingFollowRequests] = await Promise.all([
+  const [unreadNotifications, pendingFollowRequests, unreadMsgSummary] = await Promise.all([
     prisma.notification.count({ where: { recipientId: user.id, isRead: false } }),
     prisma.followRequest.count({ where: { receiverId: user.id, status: 'PENDING' } }),
+    getUserUnreadMessageSummary(user.id),
   ]);
   return {
     id: user.id,
@@ -89,6 +91,7 @@ export async function serializeUserMe(userId: string) {
     settings: user.settings,
     counts: user._count,
     unreadNotifications,
+    unreadMessages: unreadMsgSummary.totalUnread,
     pendingFollowRequests,
   };
 }

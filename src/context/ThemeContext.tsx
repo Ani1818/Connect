@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 type ThemeMode = 'dark' | 'light' | 'system';
 
@@ -39,11 +39,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [reducedMotion]);
 
-  const setTheme = (mode: ThemeMode) => setThemeState(mode);
-  const toggleTheme = () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  const setTheme = useCallback((mode: ThemeMode) => setThemeState(mode), []);
+  const toggleTheme = useCallback(() => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark')), []);
+
+  const value = useMemo(
+    () => ({ theme, resolvedTheme, reducedMotion, setTheme, toggleTheme, setReducedMotion }),
+    [theme, resolvedTheme, reducedMotion, setTheme, toggleTheme]
+  );
 
   return (
-    <ThemeContext.Provider value={{ theme, resolvedTheme, reducedMotion, setTheme, toggleTheme, setReducedMotion }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

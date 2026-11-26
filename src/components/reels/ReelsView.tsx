@@ -3,18 +3,24 @@ import {
   Bookmark,
   ChevronDown,
   ChevronUp,
+  Film,
   Flag,
+  Hash,
   Heart,
   MessageCircle,
   Music2,
+  Play,
   Plus,
+  Scissors,
   Send,
   Share2,
+  Upload,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useRouter } from '../../context/RouterContext';
-import { apiFetch, formatRelativeTime, mediaUrl } from '../../lib/api';
+import { apiFetch, copyToClipboard, formatRelativeTime, mediaUrl } from '../../lib/api';
 import { ReelItem } from '../../types';
 import { Avatar, GlassModal, VerifiedBadge } from '../ui/Primitives';
 
@@ -29,6 +35,7 @@ export function ReelsView({
   const [reels, setReels] = useState<ReelItem[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
   const [muted, setMuted] = useState(true);
+  const [isPaused, setIsPaused] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
@@ -43,6 +50,14 @@ export function ReelsView({
   const [busyUpload, setBusyUpload] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const resetUploadForm = () => {
+    setVideoFile(null);
+    setCaption('');
+    setAudioTitle('Original Audio');
+    setTrimStart(0);
+    setTrimEnd(15);
+  };
 
   const loadReels = async () => {
     try {
@@ -60,6 +75,7 @@ export function ReelsView({
   const current = reels[activeIdx];
 
   useEffect(() => {
+    setIsPaused(false);
     if (!current) return;
     apiFetch(`/api/reels/${current.id}/view`, { method: 'POST' }).catch(() => {});
   }, [current?.id]);
@@ -69,6 +85,18 @@ export function ReelsView({
       videoRef.current.playbackRate = playbackRate;
     }
   }, [playbackRate, activeIdx]);
+
+  const togglePlayPause = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (vid.paused) {
+      vid.play().catch(() => {});
+      setIsPaused(false);
+    } else {
+      vid.pause();
+      setIsPaused(true);
+    }
+  };
 
   const toggleLike = async () => {
     if (!current) return;
@@ -100,7 +128,8 @@ export function ReelsView({
     try {
       await apiFetch(`/api/reels/${current.id}/share`, { method: 'POST' });
       setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, sharesCount: r.sharesCount + 1 } : r)));
-      onToast('Reel link copied!');
+      const copied = await copyToClipboard(`${window.location.origin}/reels?id=${current.id}`);
+      onToast(copied ? 'Reel link copied!' : 'Reel share recorded.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to share reel.');
     }
@@ -142,8 +171,7 @@ export function ReelsView({
       setReels((prev) => [res.reel, ...prev]);
       setActiveIdx(0);
       setUploadOpen(false);
-      setVideoFile(null);
-      setCaption('');
+      resetUploadForm();
       onToast('Reel processed & published!');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to upload reel.');
@@ -156,7 +184,10 @@ export function ReelsView({
     <div className="max-w-4xl mx-auto px-4 py-6 space-y-5">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight">Reels</h1>
+          <h1 className="font-display text-2xl font-bold tracking-tight flex items-center gap-2.5">
+            <Film className="w-6 h-6 text-[#B9A6FF]" />
+            <span>Reels</span>
+          </h1>
           <p className="text-xs text-[var(--text-secondary)]">Short vertical videos stored and trimmed locally with FFmpeg.</p>
         </div>
         <button
@@ -170,9 +201,14 @@ export function ReelsView({
 
       {!current ? (
         <div className="clay-surface p-12 text-center space-y-3">
+          <Film className="w-10 h-10 text-[#B9A6FF] mx-auto" />
           <p className="font-display font-bold text-lg">No reels published yet</p>
-          <button type="button" onClick={() => setUploadOpen(true)} className="px-5 py-2.5 rounded-xl clay-button text-sm font-semibold">
-            Upload First Reel
+          <button
+            type="button"
+            onClick={() => setUploadOpen(true)}
+            className="px-5 py-2.5 rounded-xl clay-button text-sm font-semibold inline-flex items-center gap-2"
+          >
+            <Upload className="w-4 h-4" /> Upload First Reel
           </button>
         </div>
       ) : (
@@ -188,13 +224,23 @@ export function ReelsView({
               loop
               muted={muted}
               playsInline
-              onClick={() => {
-                if (videoRef.current?.paused) videoRef.current.play();
-                else videoRef.current?.pause();
-              }}
+              onPlay={() => setIsPaused(false)}
+              onPause={() => setIsPaused(true)}
+              onClick={togglePlayPause}
               className="w-full h-full object-cover cursor-pointer"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/30 pointer-events-none" />
+
+            {isPaused && (
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                aria-label="Play reel"
+                className="absolute inset-0 m-auto w-14 h-14 rounded-full glass-panel text-white flex items-center justify-center"
+              >
+                <Play className="w-6 h-6 ml-0.5 fill-white" />
+              </button>
+            )}
 
             {/* Top Player Controls */}
             <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
@@ -296,7 +342,10 @@ export function ReelsView({
             </div>
 
             <div className={`clay-surface p-4 space-y-3 ${commentsOpen ? 'block' : 'hidden lg:block'}`}>
-              <h2 className="font-display text-sm font-bold">Comments ({current.counts.comments})</h2>
+              <h2 className="font-display text-sm font-bold flex items-center gap-1.5">
+                <MessageCircle className="w-4 h-4 text-[#B9A6FF]" />
+                <span>Comments ({current.counts.comments})</span>
+              </h2>
               <form onSubmit={postComment} className="flex gap-2">
                 <input
                   type="text"
@@ -305,7 +354,7 @@ export function ReelsView({
                   placeholder="Add a comment..."
                   className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
                 />
-                <button type="submit" className="px-3 py-2 rounded-xl clay-button">
+                <button type="submit" aria-label="Post comment" className="px-3 py-2 rounded-xl clay-button">
                   <Send className="w-4 h-4" />
                 </button>
               </form>
@@ -331,10 +380,20 @@ export function ReelsView({
       )}
 
       {/* Upload Reel Modal */}
-      <GlassModal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload & Trim Reel">
+      <GlassModal
+        open={uploadOpen}
+        onClose={() => {
+          setUploadOpen(false);
+          resetUploadForm();
+        }}
+        title="Upload & Trim Reel"
+        titleIcon={<Upload className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <form onSubmit={handleUploadReel} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold mb-1.5">Video File (MP4 / WebM / MOV)</label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold mb-1.5">
+              <Film className="w-3.5 h-3.5 text-[#8CCBFF]" /> Video File (MP4 / WebM / MOV)
+            </label>
             <input
               type="file"
               required
@@ -344,7 +403,9 @@ export function ReelsView({
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">Caption & Hashtags</label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold mb-1">
+              <Hash className="w-3.5 h-3.5 text-[#B9A6FF]" /> Caption & Hashtags
+            </label>
             <textarea
               rows={2}
               value={caption}
@@ -354,7 +415,9 @@ export function ReelsView({
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">Audio Credit</label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold mb-1">
+              <Music2 className="w-3.5 h-3.5 text-[#F3B8D8]" /> Audio Credit
+            </label>
             <input
               type="text"
               value={audioTitle}
@@ -364,7 +427,9 @@ export function ReelsView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold mb-1">Trim Start (sec)</label>
+              <label className="flex items-center gap-1.5 text-xs font-semibold mb-1">
+                <Scissors className="w-3.5 h-3.5 text-[#8CCBFF]" /> Trim Start (sec)
+              </label>
               <input
                 type="number"
                 min={0}
@@ -374,7 +439,9 @@ export function ReelsView({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1">Trim End (sec)</label>
+              <label className="flex items-center gap-1.5 text-xs font-semibold mb-1">
+                <Scissors className="w-3.5 h-3.5 text-[#8CCBFF]" /> Trim End (sec)
+              </label>
               <input
                 type="number"
                 min={2}
@@ -386,11 +453,23 @@ export function ReelsView({
             </div>
           </div>
           <div className="flex justify-end gap-3 pt-2">
-            <button type="button" onClick={() => setUploadOpen(false)} className="px-4 py-2 rounded-xl text-sm clay-secondary">
-              Cancel
+            <button
+              type="button"
+              onClick={() => {
+                setUploadOpen(false);
+                resetUploadForm();
+              }}
+              className="px-4 py-2 rounded-xl text-sm clay-secondary flex items-center gap-1.5"
+            >
+              <X className="w-3.5 h-3.5" /> Cancel
             </button>
-            <button type="submit" disabled={busyUpload || !videoFile} className="px-4 py-2 rounded-xl text-sm font-semibold clay-button">
-              {busyUpload ? 'Processing Video...' : 'Publish Reel'}
+            <button
+              type="submit"
+              disabled={busyUpload || !videoFile}
+              className="px-4 py-2 rounded-xl text-sm font-semibold clay-button flex items-center gap-1.5"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{busyUpload ? 'Processing Video...' : 'Publish Reel'}</span>
             </button>
           </div>
         </form>
@@ -398,3 +477,4 @@ export function ReelsView({
     </div>
   );
 }
+

@@ -518,7 +518,7 @@ router.post('/:postId/comments', requireAuth, asyncHandler(async (req: AuthedReq
 
 router.post('/comments/:commentId/react', requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const commentId = String(req.params.commentId);
-  const emoji = String(req.body?.emoji || '❤️').slice(0, 8);
+  const emoji = String(req.body?.emoji || 'heart').slice(0, 12);
   const comment = await prisma.comment.findUnique({ where: { id: commentId } });
   if (!comment) {
     res.status(404).json({ error: 'Comment not found.' });

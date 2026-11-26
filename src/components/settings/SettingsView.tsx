@@ -1,5 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Download, KeyRound, Laptop, LogOut, Shield, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  Download,
+  KeyRound,
+  Laptop,
+  Lock,
+  LogOut,
+  MailCheck,
+  Palette,
+  PauseCircle,
+  Settings,
+  Shield,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { apiFetch } from '../../lib/api';
@@ -96,6 +112,7 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
         body: JSON.stringify({ code: twoFaCode }),
       });
       setTwoFaQr('');
+      setTwoFaSecret('');
       setTwoFaCode('');
       await refreshUser();
       onToast('Two-factor authentication enabled!');
@@ -203,13 +220,19 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight">Settings & Privacy</h1>
+        <h1 className="font-display text-2xl font-bold tracking-tight flex items-center gap-2.5">
+          <Settings className="w-6 h-6 text-[#B9A6FF]" />
+          <span>Settings & Privacy</span>
+        </h1>
         <p className="text-sm text-[var(--text-secondary)]">Manage appearance, privacy controls, 2FA security, active devices, and data ownership.</p>
       </div>
 
       {/* Appearance & Accessibility */}
       <section className="clay-surface p-5 space-y-4">
-        <h2 className="font-display text-base font-bold">Theme & Accessibility</h2>
+        <h2 className="font-display text-base font-bold flex items-center gap-2">
+          <Palette className="w-4 h-4 text-[#B9A6FF]" />
+          <span>Theme & Accessibility</span>
+        </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold mb-1.5 text-[var(--text-secondary)]">Theme</label>
@@ -237,7 +260,10 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
 
       {/* Privacy & Communication Controls */}
       <section className="clay-surface p-5 space-y-4">
-        <h2 className="font-display text-base font-bold">Privacy & Interactions</h2>
+        <h2 className="font-display text-base font-bold flex items-center gap-2">
+          <Lock className="w-4 h-4 text-[#8CCBFF]" />
+          <span>Privacy & Interactions</span>
+        </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="flex items-center gap-2.5 text-sm cursor-pointer">
             <input
@@ -310,17 +336,18 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
 
         <div className="p-3.5 rounded-xl clay-secondary flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
-            <p className="font-semibold">
-              Account Email Verification:{' '}
+            <p className="font-semibold flex items-center gap-1.5">
+              <MailCheck className="w-4 h-4 text-[#8CCBFF]" />
+              <span>Account Email Verification:</span>
               <span className={user.isEmailVerified ? 'text-emerald-400' : 'text-amber-300'}>
                 {user.isEmailVerified ? 'Verified' : 'Unverified'}
               </span>
             </p>
-            <p className="text-[var(--text-secondary)]">{user.email || 'No email attached'}</p>
+            <p className="text-[var(--text-secondary)] mt-0.5">{user.email || 'No email attached'}</p>
           </div>
           {!verifyPending ? (
-            <button type="button" onClick={requestEmailVerification} className="px-3 py-1.5 rounded-xl clay-button font-semibold">
-              {user.isEmailVerified ? 'Re-verify Email' : 'Verify Email'}
+            <button type="button" onClick={requestEmailVerification} className="px-3 py-1.5 rounded-xl clay-button font-semibold flex items-center gap-1.5">
+              <MailCheck className="w-3.5 h-3.5" /> {user.isEmailVerified ? 'Re-verify Email' : 'Verify Email'}
             </button>
           ) : (
             <form onSubmit={confirmEmailVerification} className="flex items-center gap-2">
@@ -404,8 +431,8 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
             placeholder="New strong password (10+ chars)"
             className="px-3 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-xs"
           />
-          <button type="submit" className="px-4 py-2 rounded-xl clay-button text-xs font-semibold">
-            Update Password
+          <button type="submit" className="px-4 py-2 rounded-xl clay-button text-xs font-semibold flex items-center justify-center gap-1.5">
+            <KeyRound className="w-3.5 h-3.5" /> Update Password
           </button>
         </form>
       </section>
@@ -444,7 +471,9 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
       {/* Blocked Accounts */}
       {safetyLists.blocked.length > 0 && (
         <section className="clay-surface p-5 space-y-3">
-          <h2 className="font-display text-base font-bold">Blocked Users</h2>
+          <h2 className="font-display text-base font-bold flex items-center gap-2">
+            <Ban className="w-4 h-4 text-rose-400" /> Blocked Users
+          </h2>
           <div className="space-y-2">
             {safetyLists.blocked.map((b) => (
               <div key={b.id} className="flex items-center justify-between text-xs">
@@ -467,9 +496,9 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
           <button
             type="button"
             onClick={() => setConfirmAction('deactivate')}
-            className="px-4 py-2 rounded-xl clay-secondary text-xs font-semibold text-amber-400"
+            className="px-4 py-2 rounded-xl clay-secondary text-xs font-semibold text-amber-400 flex items-center gap-1.5"
           >
-            Deactivate Account
+            <PauseCircle className="w-3.5 h-3.5" /> Deactivate Account
           </button>
           <button
             type="button"
@@ -485,6 +514,7 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
         open={Boolean(confirmAction)}
         onClose={() => setConfirmAction(null)}
         title={confirmAction === 'delete' ? 'Permanently Delete Account?' : 'Deactivate Account?'}
+        titleIcon={<AlertTriangle className="w-4 h-4 text-rose-400" />}
       >
         <div className="space-y-4 text-xs">
           <p className="text-[var(--text-secondary)] leading-relaxed">
@@ -493,15 +523,16 @@ export function SettingsView({ onToast }: { onToast: (msg: string) => void }) {
               : 'Your account will be deactivated and signed out across all devices until reactivated by support or an administrator.'}
           </p>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setConfirmAction(null)} className="px-4 py-2 rounded-xl clay-secondary font-semibold">
-              Cancel
+            <button type="button" onClick={() => setConfirmAction(null)} className="px-4 py-2 rounded-xl clay-secondary font-semibold flex items-center gap-1.5">
+              <X className="w-3.5 h-3.5" /> Cancel
             </button>
             <button
               type="button"
               onClick={confirmLifecycleAction}
-              className="px-4 py-2 rounded-xl bg-rose-600 text-white font-semibold"
+              className="px-4 py-2 rounded-xl bg-rose-600 text-white font-semibold flex items-center gap-1.5"
             >
-              {confirmAction === 'delete' ? 'Delete Permanently' : 'Confirm Deactivation'}
+              {confirmAction === 'delete' ? <Trash2 className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+              <span>{confirmAction === 'delete' ? 'Delete Permanently' : 'Confirm Deactivation'}</span>
             </button>
           </div>
         </div>

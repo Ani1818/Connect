@@ -1,4 +1,5 @@
-import React, { Component, Suspense, lazy, useState } from 'react';
+import React, { Component, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Compass, Home, Loader2, RefreshCw } from 'lucide-react';
 import { AuthPages, OnboardingWizard } from './components/auth/AuthPages';
 import { CallOverlay } from './components/calls/CallOverlay';
 import { ExploreView } from './components/explore/ExploreView';
@@ -9,7 +10,7 @@ import { MessengerView } from './components/messages/MessengerView';
 import { NotificationsView } from './components/notifications/NotificationsView';
 import { ProfileView } from './components/profile/ProfileView';
 import { ReelsView } from './components/reels/ReelsView';
-import { ReportModal } from './components/ui/Primitives';
+import { BrandMark, ReportModal } from './components/ui/Primitives';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { SocketProvider } from './context/SocketContext';
@@ -54,6 +55,9 @@ class ErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBounda
       return (
         <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-6">
           <div className="clay-surface max-w-md w-full p-6 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 mx-auto flex items-center justify-center">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
             <h1 className="font-display text-xl font-bold">Something went wrong</h1>
             <p className="text-xs text-[var(--text-secondary)]">
               {import.meta.env.DEV
@@ -63,9 +67,9 @@ class ErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBounda
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 rounded-xl clay-button text-xs font-semibold"
+              className="px-4 py-2 rounded-xl clay-button text-xs font-semibold inline-flex items-center gap-2"
             >
-              Reload Application
+              <RefreshCw className="w-4 h-4" /> Reload Application
             </button>
           </div>
         </div>
@@ -78,7 +82,10 @@ class ErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBounda
 function ViewFallback() {
   return (
     <div className="max-w-2xl mx-auto px-4 py-10">
-      <div className="clay-surface p-6 text-center text-xs text-[var(--text-secondary)]">Loading view...</div>
+      <div className="clay-surface p-6 flex items-center justify-center gap-2.5 text-xs text-[var(--text-secondary)]">
+        <Loader2 className="w-4 h-4 animate-spin text-[#B9A6FF]" />
+        <span>Loading view...</span>
+      </div>
     </div>
   );
 }
@@ -95,18 +102,35 @@ function AppContent() {
     label: string;
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
     }, 3400);
-  };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   if (loading && !user) {
     return (
       <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center">
-        <div className="clay-surface px-6 py-4 text-sm font-semibold">Loading CONNECT...</div>
+        <div className="clay-surface px-6 py-4 text-sm font-semibold flex items-center gap-3">
+          <BrandMark size="sm" />
+          <Loader2 className="w-4 h-4 animate-spin text-[#B9A6FF]" />
+          <span>Loading CONNECT...</span>
+        </div>
       </div>
     );
   }
@@ -117,8 +141,9 @@ function AppContent() {
       <>
         <AuthPages mode={mode} onToast={showToast} />
         {toast && (
-          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl clay-surface text-xs font-semibold shadow-xl">
-            {toast}
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl clay-surface text-xs font-semibold shadow-xl flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-[#8CCBFF] shrink-0" />
+            <span>{toast}</span>
           </div>
         )}
       </>
@@ -143,7 +168,7 @@ function AppContent() {
       );
     }
     if (pathname.startsWith('/explore')) {
-      return <ExploreView />;
+      return <ExploreView onToast={showToast} />;
     }
     if (pathname.startsWith('/reels')) {
       return <ReelsView onReport={(t) => setReportTarget(t)} onToast={showToast} />;
@@ -197,13 +222,14 @@ function AppContent() {
     }
     return (
       <div className="max-w-xl mx-auto px-4 py-12 text-center clay-surface mt-8 space-y-3">
+        <Compass className="w-8 h-8 mx-auto text-[#B9A6FF]" />
         <p className="font-display text-lg font-bold">Page not found</p>
         <button
           type="button"
           onClick={() => navigate('/')}
-          className="px-4 py-2 rounded-xl clay-button text-xs font-semibold"
+          className="px-4 py-2 rounded-xl clay-button text-xs font-semibold inline-flex items-center gap-2"
         >
-          Return Home
+          <Home className="w-4 h-4" /> Return Home
         </button>
       </div>
     );
@@ -225,8 +251,9 @@ function AppContent() {
       <CallOverlay />
 
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl clay-surface text-xs font-semibold shadow-xl">
-          {toast}
+        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl clay-surface text-xs font-semibold shadow-xl flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[#8CCBFF] shrink-0" />
+          <span>{toast}</span>
         </div>
       )}
     </AppShell>

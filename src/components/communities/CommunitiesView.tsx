@@ -1,21 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import {
   BarChart2,
+  BookOpen,
   Calendar,
+  CalendarPlus,
+  Check,
   Hash,
+  Link2,
   Megaphone,
   MessageSquare,
   Pin,
   Plus,
   Send,
   Shield,
+  UserPlus,
   Users,
+  Users2,
   Volume2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { useSocket } from '../../context/SocketContext';
-import { apiFetch, formatRelativeTime, safeJsonParse } from '../../lib/api';
+import { apiFetch, copyToClipboard, formatRelativeTime, safeJsonParse } from '../../lib/api';
 import { Avatar, GlassModal } from '../ui/Primitives';
 
 interface CommunityListItem {
@@ -169,6 +175,8 @@ export function CommunitiesView({
       });
       setPollOpen(false);
       setPollQ('');
+      setPollO1('');
+      setPollO2('');
       loadChannelMessages(activeChannelId);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to create poll.');
@@ -338,22 +346,23 @@ export function CommunitiesView({
                 <button
                   type="button"
                   onClick={toggleMembership}
-                  className={`flex-1 py-1.5 rounded-xl text-xs font-semibold ${
+                  className={`flex-1 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 ${
                     activeCommunity.isMember ? 'clay-secondary' : 'clay-button'
                   }`}
                 >
-                  {activeCommunity.isMember ? 'Joined' : 'Join Server'}
+                  {activeCommunity.isMember ? <Check className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+                  <span>{activeCommunity.isMember ? 'Joined' : 'Join Server'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(activeCommunity.inviteCode);
-                    onToast(`Invite code copied: ${activeCommunity.inviteCode}`);
+                  onClick={async () => {
+                    const ok = await copyToClipboard(activeCommunity.inviteCode);
+                    onToast(ok ? `Invite code copied: ${activeCommunity.inviteCode}` : `Invite code: ${activeCommunity.inviteCode}`);
                   }}
-                  className="px-2.5 py-1.5 rounded-xl clay-secondary text-xs font-mono"
+                  className="px-2.5 py-1.5 rounded-xl clay-secondary text-xs font-mono flex items-center gap-1"
                   title="Copy invite code"
                 >
-                  Invite
+                  <Link2 className="w-3.5 h-3.5" /> Invite
                 </button>
               </div>
             </div>
@@ -416,19 +425,22 @@ export function CommunitiesView({
         {!activeCommunity ? (
           <div className="flex-1 flex items-center justify-center p-8 text-center">
             <div className="space-y-3">
-              <Users className="w-10 h-10 mx-auto text-[#B9A6FF]" />
+              <Users2 className="w-10 h-10 mx-auto text-[#B9A6FF]" />
               <p className="font-display font-bold text-lg">No community selected</p>
-              <button type="button" onClick={() => setCreateCommOpen(true)} className="px-5 py-2.5 rounded-xl clay-button text-xs font-semibold">
-                Create or Join Community
+              <button type="button" onClick={() => setCreateCommOpen(true)} className="px-5 py-2.5 rounded-xl clay-button text-xs font-semibold inline-flex items-center gap-1.5">
+                <Plus className="w-4 h-4" /> Create or Join Community
               </button>
             </div>
           </div>
         ) : viewMode === 'events' ? (
           <div className="flex-1 overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-bold">Community Events</h2>
+              <h2 className="font-display text-xl font-bold flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-[#B9A6FF]" />
+                <span>Community Events</span>
+              </h2>
               <button type="button" onClick={() => setCreateEventOpen(true)} className="px-4 py-2 rounded-xl clay-button text-xs font-semibold flex items-center gap-1.5">
-                <Plus className="w-4 h-4" /> Schedule Event
+                <CalendarPlus className="w-4 h-4" /> Schedule Event
               </button>
             </div>
             {activeCommunity.events.length === 0 ? (
@@ -465,11 +477,17 @@ export function CommunitiesView({
         ) : viewMode === 'rules' ? (
           <div className="flex-1 overflow-y-auto p-6 space-y-6">
             <div className="clay-surface p-5 space-y-2">
-              <h2 className="font-display font-bold text-lg">Community Rules</h2>
+              <h2 className="font-display font-bold text-lg flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-[#8CCBFF]" />
+                <span>Community Rules</span>
+              </h2>
               <p className="text-sm text-[var(--text-secondary)] whitespace-pre-wrap">{activeCommunity.rules}</p>
             </div>
             <div className="clay-surface p-5 space-y-3">
-              <h2 className="font-display font-bold text-lg">Members ({activeCommunity.members.length})</h2>
+              <h2 className="font-display font-bold text-lg flex items-center gap-2">
+                <Users className="w-5 h-5 text-[#B9A6FF]" />
+                <span>Members ({activeCommunity.members.length})</span>
+              </h2>
               <div className="divide-y divide-[var(--border-hairline)]">
                 {activeCommunity.members.map((m) => (
                   <div key={m.userId} className="py-2.5 flex items-center justify-between gap-3">
@@ -505,11 +523,11 @@ export function CommunitiesView({
                 )}
               </div>
               <div className="flex items-center gap-2 md:hidden">
-                <button type="button" onClick={() => setViewMode('events')} className="px-2.5 py-1 rounded-lg clay-secondary text-xs">
-                  Events
+                <button type="button" onClick={() => setViewMode('events')} className="px-2.5 py-1 rounded-lg clay-secondary text-xs flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5" /> Events
                 </button>
-                <button type="button" onClick={() => setViewMode('rules')} className="px-2.5 py-1 rounded-lg clay-secondary text-xs">
-                  Members
+                <button type="button" onClick={() => setViewMode('rules')} className="px-2.5 py-1 rounded-lg clay-secondary text-xs flex items-center gap-1">
+                  <Users className="w-3.5 h-3.5" /> Members
                 </button>
               </div>
             </header>
@@ -526,9 +544,9 @@ export function CommunitiesView({
                 <button
                   type="button"
                   onClick={() => onToast(`Connected to #${activeChannel.name} voice room.`)}
-                  className="px-5 py-2.5 rounded-xl clay-button text-xs font-semibold"
+                  className="px-5 py-2.5 rounded-xl clay-button text-xs font-semibold inline-flex items-center gap-1.5"
                 >
-                  Join Voice Lounge
+                  <Volume2 className="w-4 h-4" /> Join Voice Lounge
                 </button>
               </div>
             ) : (
@@ -605,7 +623,12 @@ export function CommunitiesView({
       </main>
 
       {/* Create / Join Community Modal */}
-      <GlassModal open={createCommOpen} onClose={() => setCreateCommOpen(false)} title="Create or Join Community">
+      <GlassModal
+        open={createCommOpen}
+        onClose={() => setCreateCommOpen(false)}
+        title="Create or Join Community"
+        titleIcon={<Users2 className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <div className="space-y-5">
           <form onSubmit={createCommunity} className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">Create New Community</h3>
@@ -628,8 +651,8 @@ export function CommunitiesView({
               <input type="checkbox" checked={newCommPublic} onChange={(e) => setNewCommPublic(e.target.checked)} className="accent-[#6C4CE3]" />
               <span>Public community (discoverable in Explore)</span>
             </label>
-            <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold">
-              Create Community
+            <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold flex items-center justify-center gap-1.5">
+              <Plus className="w-3.5 h-3.5" /> Create Community
             </button>
           </form>
 
@@ -643,8 +666,8 @@ export function CommunitiesView({
                 placeholder="Enter invite code"
                 className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
               />
-              <button type="button" onClick={joinByInvite} className="px-4 py-2 rounded-xl clay-secondary text-xs font-semibold">
-                Join
+              <button type="button" onClick={joinByInvite} className="px-4 py-2 rounded-xl clay-secondary text-xs font-semibold flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5" /> Join
               </button>
             </div>
           </div>
@@ -652,7 +675,12 @@ export function CommunitiesView({
       </GlassModal>
 
       {/* Create Channel Modal */}
-      <GlassModal open={createChannelOpen} onClose={() => setCreateChannelOpen(false)} title="Create Channel">
+      <GlassModal
+        open={createChannelOpen}
+        onClose={() => setCreateChannelOpen(false)}
+        title="Create Channel"
+        titleIcon={<Hash className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <form onSubmit={createChannel} className="space-y-3">
           <input
             type="text"
@@ -672,14 +700,19 @@ export function CommunitiesView({
             <option value="DISCUSSION">Discussion Channel</option>
             <option value="VOICE">Voice Channel</option>
           </select>
-          <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold">
-            Create Channel
+          <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold flex items-center justify-center gap-1.5">
+            <Plus className="w-3.5 h-3.5" /> Create Channel
           </button>
         </form>
       </GlassModal>
 
       {/* Create Event Modal */}
-      <GlassModal open={createEventOpen} onClose={() => setCreateEventOpen(false)} title="Schedule Community Event">
+      <GlassModal
+        open={createEventOpen}
+        onClose={() => setCreateEventOpen(false)}
+        title="Schedule Community Event"
+        titleIcon={<CalendarPlus className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <form onSubmit={createEvent} className="space-y-3">
           <input
             type="text"
@@ -702,14 +735,19 @@ export function CommunitiesView({
             onChange={(e) => setEventWhen(e.target.value)}
             className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
           />
-          <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold">
-            Publish Event
+          <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold flex items-center justify-center gap-1.5">
+            <CalendarPlus className="w-3.5 h-3.5" /> Publish Event
           </button>
         </form>
       </GlassModal>
 
       {/* Channel Poll Modal */}
-      <GlassModal open={pollOpen} onClose={() => setPollOpen(false)} title="Channel Poll">
+      <GlassModal
+        open={pollOpen}
+        onClose={() => setPollOpen(false)}
+        title="Channel Poll"
+        titleIcon={<BarChart2 className="w-4 h-4 text-[#B9A6FF]" />}
+      >
         <form onSubmit={sendChannelPoll} className="space-y-3">
           <input
             type="text"
@@ -735,8 +773,8 @@ export function CommunitiesView({
             placeholder="Option 2"
             className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-hairline)] text-sm"
           />
-          <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold">
-            Post Poll
+          <button type="submit" className="w-full py-2.5 rounded-xl clay-button text-xs font-semibold flex items-center justify-center gap-1.5">
+            <Send className="w-3.5 h-3.5" /> Post Poll
           </button>
         </form>
       </GlassModal>

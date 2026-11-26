@@ -1,5 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Check, CheckCheck, Trash2, UserCheck, X } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  CheckCheck,
+  Heart,
+  LayoutGrid,
+  MessageCircle,
+  MessageSquare,
+  Phone,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { apiFetch, formatRelativeTime } from '../../lib/api';
@@ -95,11 +109,24 @@ export function NotificationsView({ onToast }: { onToast: (msg: string) => void 
     }
   };
 
+  const categories: { id: string; label: string; icon: React.ReactNode }[] = [
+    { id: 'ALL', label: 'All', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+    { id: 'LIKE', label: 'Like', icon: <Heart className="w-3.5 h-3.5" /> },
+    { id: 'COMMENT', label: 'Comment', icon: <MessageCircle className="w-3.5 h-3.5" /> },
+    { id: 'FOLLOW', label: 'Follow', icon: <UserPlus className="w-3.5 h-3.5" /> },
+    { id: 'MESSAGE', label: 'Message', icon: <MessageSquare className="w-3.5 h-3.5" /> },
+    { id: 'CALL', label: 'Call', icon: <Phone className="w-3.5 h-3.5" /> },
+    { id: 'COMMUNITY', label: 'Community', icon: <Users className="w-3.5 h-3.5" /> },
+  ];
+
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight">Notifications</h1>
+          <h1 className="font-display text-2xl font-bold tracking-tight flex items-center gap-2.5">
+            <Bell className="w-6 h-6 text-[#B9A6FF]" />
+            <span>Notifications</span>
+          </h1>
           <p className="text-xs text-[var(--text-secondary)]">Activity across your posts, messages, calls, and communities.</p>
         </div>
         <button type="button" onClick={markAllRead} className="px-4 py-2 rounded-xl clay-secondary text-xs font-semibold flex items-center gap-1.5">
@@ -147,16 +174,17 @@ export function NotificationsView({ onToast }: { onToast: (msg: string) => void 
 
       {/* Category Filter */}
       <div className="flex items-center gap-1 p-1 rounded-2xl clay-secondary overflow-x-auto max-w-full">
-        {['ALL', 'LIKE', 'COMMENT', 'FOLLOW', 'MESSAGE', 'CALL', 'COMMUNITY'].map((c) => (
+        {categories.map((c) => (
           <button
-            key={c}
+            key={c.id}
             type="button"
-            onClick={() => setCategory(c)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold capitalize whitespace-nowrap ${
-              category === c ? 'clay-button' : 'text-[var(--text-secondary)]'
+            onClick={() => setCategory(c.id)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
+              category === c.id ? 'clay-button' : 'text-[var(--text-secondary)]'
             }`}
           >
-            {c.toLowerCase()}
+            {c.icon}
+            <span>{c.label}</span>
           </button>
         ))}
       </div>
